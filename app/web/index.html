@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f9dfb5">
+    <title>小喵臻选 · 智能客服</title>
+    <link rel="stylesheet" href="/static/chat.css?v=2">
+    <script src="/static/chat.js?v=2" defer></script>
+  </head>
+  <body>
+    <main class="workspace" aria-labelledby="chat-title">
+      <header class="chat-header">
+        <span class="avatar" aria-hidden="true"><span class="cat-mark"></span></span>
+        <div class="chat-heading">
+          <h1 id="chat-title">小喵 · 智能客服</h1>
+          <p>小喵臻选</p>
+        </div>
+        <button class="new-chat" id="new-chat" type="button">
+          <span aria-hidden="true">+</span> 新对话
+        </button>
+      </header>
+
+      <div class="transcript" id="transcript" role="region" aria-label="对话记录" tabindex="0">
+        <div class="thread">
+          <div class="message" data-role="assistant">
+            <span class="avatar" aria-hidden="true"><span class="cat-mark"></span></span>
+            <p class="bubble">您好，我是「小喵臻选」的智能客服小喵，很高兴为您服务。请问有什么可以帮您？商品咨询、订单物流或退换货问题，都可以告诉我。</p>
+          </div>
+
+          <div class="shortcuts" id="shortcuts" role="group" aria-label="快捷咨询">
+            <button type="button" data-question="第一次买猫粮，选购时要注意什么？">怎么选猫粮？</button>
+            <button type="button" data-question="买完商品后，在哪儿可以查看物流进度？">怎么查物流？</button>
+            <button type="button" data-question="收到的商品有问题，要怎么申请退换货？">如何退换货？</button>
+          </div>
+
+          <ol class="messages" id="messages" aria-label="消息列表" hidden></ol>
+        </div>
+      </div>
+
+      <footer class="composer-wrap">
+        <form class="composer" id="composer">
+          <label class="sr-only" for="message">你的消息</label>
+          <textarea id="message" name="message" rows="1" placeholder="输入消息，和小喵聊聊吧…" aria-describedby="composer-hint" required></textarea>
+          <button class="send" id="send" type="submit" disabled>发送</button>
+        </form>
+        <div class="composer-details">
+          <p class="composer-hint" id="composer-hint"><kbd>Enter</kbd> 发送 <span aria-hidden="true">·</span> <kbd>Shift + Enter</kbd> 换行</p>
+          <p>小喵是 AI 助手。具体订单请联系人工客服核实。</p>
+        </div>
+      </footer>
+
+      <p class="sr-only" id="announcement" role="status"></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,29 @@
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
+
+from app.api.chat import router as chat_router
+from app.api.extract import router as extract_router
+
+
+class RevalidatingStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app = FastAPI(title="MewHelp", version="0.1.0")
+app.include_router(chat_router)
+app.include_router(extract_router)
+
+web = Path(__file__).resolve().parent / "web"
+app.mount("/static", RevalidatingStaticFiles(directory=web / "static"), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def chat_page() -> FileResponse:
+    return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
