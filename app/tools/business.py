@@ -1,5 +1,5 @@
 from random import Random
-from typing import Annotated, Literal
+from typing import Annotated
 
 from langchain_core.tools import InjectedToolArg, tool
 from pydantic import StringConstraints
@@ -7,22 +7,35 @@ from pydantic import StringConstraints
 from app.core import retrieval
 from app.core.rag import assess_evidence, citations_for, format_evidence
 from app.db import repository
+from app.schemas.agent import TicketDescription, TicketType
 
 OrderId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+TrackingNo = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=64)]
 Keyword = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
-Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+def _logistics_state(tracking_no: str) -> tuple[str, str]:
+    rng = Random(f"logistics:{tracking_no}")
+    return rng.choice(["已揽件", "运输中", "派送中", "已签收"]), rng.choice(["深圳", "广州", "杭州", "上海", "成都"])
 
 
 @tool
 async def query_order(order_id: OrderId) -> dict:
-    """按订单号查订单状态、金额、下单时间和商品名。订单号示例：1001。"""
+    """查订单状态、金额、商品和快递单号。演示也接受四位手机号尾号作为查询键，例如 1001。"""
     rng = Random(f"order:{order_id}")
+    status = rng.choice(["待付款", "已付款", "已发货", "已签收"])
+    tracking_no = None
+    if order_id == "1001" or status in {"已发货", "已签收"}:
+        tracking_no = f"SF{Random(f'tracking:{order_id}').randrange(10**12):012d}"
+        shipping_status, _ = _logistics_state(tracking_no)
+        status = "已签收" if shipping_status == "已签收" else "已发货"
     return {
         "order_id": order_id,
-        "status": rng.choice(["待付款", "已付款", "已发货", "已签收"]),
+        "status": status,
         "amount": rng.randint(50, 2000),
         "created_at": f"2026-07-{rng.randint(1, 12):02d} 10:00",
         "product": rng.choice(["智能猫砂盆", "猫粮 5kg", "猫爬架", "自动饮水机"]),
+        "tracking_no": tracking_no,
     }
 
 
@@ -39,15 +52,13 @@ async def query_product(product_name: Keyword) -> dict:
 
 
 @tool
-async def query_logistics(order_id: OrderId) -> dict:
-    """按订单号查物流状态、当前位置和快递轨迹。订单号示例：1001。"""
-    rng = Random(f"logistics:{order_id}")
-    status = rng.choice(["已揽件", "运输中", "派送中", "已签收"])
-    city = rng.choice(["深圳", "广州", "杭州", "上海", "成都"])
+async def query_logistics(tracking_no: TrackingNo) -> dict:
+    """按快递单号查物流。使用用户提供或 query_order 返回的 tracking_no。"""
+    status, city = _logistics_state(tracking_no)
     return {
-        "order_id": order_id,
+        "tracking_no": tracking_no,
         "status": status,
-        "location": f"{city}分拨中心",
+        "location": f"{city}收件地" if status in {"派送中", "已签收"} else f"{city}分拨中心",
         "timeline": [f"{city}分拨中心 已发出", f"当前状态：{status}"],
     }
 
@@ -67,10 +78,10 @@ async def query_faq(keyword: Keyword, category: Keyword | None = None) -> dict:
 
 @tool
 async def create_ticket(
-    description: Description,
-    ticket_type: Literal["售后", "投诉", "咨询"],
+    description: TicketDescription,
+    ticket_type: TicketType,
     conversation_id: Annotated[int, InjectedToolArg],
 ) -> dict:
-    """需要人工介入时登记工单。description 概括用户问题，ticket_type 选择售后、投诉或咨询。"""
+    """提议用户创建工单。description 概括用户问题，ticket_type 选择售后、投诉或咨询。"""
     ticket_no = await repository.create_ticket(conversation_id, description, ticket_type)
-    return {"ticket_no": ticket_no, "status": "已转人工"}
+    return {"ticket_no": ticket_no, "status": "待处理"}

@@ -3,12 +3,13 @@ from pathlib import Path
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
-from app.api.chat import get_model
+from app.config import settings
 from app.db import repository
 from app.db.models import Message, Ticket
+from app.graph import nodes
 from app.main import app
 from app.tools.infra import execute_tool_call
 
@@ -52,7 +53,7 @@ async def test_seed_is_idempotent_and_faq_matches_literal_keywords(db_session_fa
     assert await repository.search_faq("%") == []
 
 
-async def test_ticket_uses_system_conversation_and_updates_status(db_session_factory):
+async def test_ticket_uses_system_conversation_without_transferring(db_session_factory):
     cid = await repository.create_conversation("u1")
     other_cid = await repository.create_conversation("u2")
     run = await execute_tool_call({
@@ -67,27 +68,32 @@ async def test_ticket_uses_system_conversation_and_updates_status(db_session_fac
         assert ticket.conversation_id == cid
         assert ticket.ticket_type == "售后"
         assert ticket.status == "待处理"
-    assert (await repository.get_conversation(cid)).status == "已转人工"
+    assert (await repository.get_conversation(cid)).status == "进行中"
     assert (await repository.get_conversation(other_cid)).status == "进行中"
 
 
-async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, monkeypatch):
+async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, monkeypatch, tmp_path):
+    async def classify(_, **kwargs):
+        return "物流"
+
     class Model:
         def bind_tools(self, _):
             return self
 
-        async def ainvoke(self, _):
+        async def ainvoke(self, messages, **kwargs):
+            if messages[-1].type == "tool":
+                assert messages[-1].tool_call_id == "c1"
+                return AIMessage("物流已签收。")
             return AIMessage(content="", tool_calls=[{
-                "name": "query_logistics", "id": "c1", "args": {"order_id": "1001"},
+                "name": "query_logistics", "id": "c1", "args": {"tracking_no": "SF123456789012"},
             }])
 
-        async def astream(self, messages):
-            assert messages[-1].tool_call_id == "c1"
-            yield AIMessageChunk(content="物流")
-            yield AIMessageChunk(content="已签收。")
-
-    monkeypatch.setitem(app.dependency_overrides, get_model, Model)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    monkeypatch.setattr(settings, "checkpointer_db_path", str(tmp_path / "checkpoints.sqlite"))
+    monkeypatch.setattr(nodes.intent, "classify", classify)
+    monkeypatch.setattr(nodes, "get_chat_model", lambda **_: Model())
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
         response = await client.post("/api/chat", json={"user_id": "u1", "message": "查物流"})
     assert response.status_code == 200
     *frames, sentinel = response.text.strip().split("\n\n")
@@ -95,11 +101,9 @@ async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, mo
     events = [json.loads(frame.removeprefix("data: ")) for frame in frames]
     assert events[:-1] == [
         {"event": "tool", "name": "query_logistics"},
-        {"delta": "物流"},
-        {"delta": "已签收。"},
+        {"delta": "物流已签收。"},
     ]
     assert events[-1]["event"] == "done"
     rows = await repository.list_messages(events[-1]["conversation_id"])
-    assert [row.role for row in rows] == ["user", "assistant", "tool", "assistant"]
-    assert rows[1].tool_calls[0]["id"] == rows[2].tool_call_id
+    assert [row.role for row in rows] == ["user", "assistant"]
     assert rows[-1].content == "物流已签收。"

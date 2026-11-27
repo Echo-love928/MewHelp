@@ -5,6 +5,7 @@
 __pycache__/
 *.py[cod]
 data/*.db*
+data/*.sqlite*
 data/.knowledge-write.lock
 log/acceptance/
 data/ch04/reports/.*.lock

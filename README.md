@@ -1,6 +1,6 @@
 # MewHelp 电商客服
 
-Python 3.12、FastAPI、LangChain、MySQL 和 Milvus Standalone。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
+Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。LangGraph 按意图在知识检索、业务 Agent、投诉和闲聊之间分流。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
 
 ## 配置与启动
 
@@ -12,10 +12,12 @@ Python 3.12、FastAPI、LangChain、MySQL 和 Milvus Standalone。客服通过 F
 | `CHAT_MODEL` | 上游识别的模型 ID。Ch02 设计指定 `glm-5.2`。 |
 | `CHAT_API_KEY` | 上游密钥，保存在已忽略的 `.env` 或环境变量中。 |
 | `TOKEN_BUDGET` | 对话历史和本轮消息的近似 token 预算，默认 `2000`。系统提示词始终保留。 |
+| `MAX_AGENT_STEPS` | 单轮 ReAct 最多调用模型的次数，默认 `6`。 |
+| `CHECKPOINTER_DB_PATH` | 会话 checkpoint 文件，默认 `data/ch05_checkpoints.sqlite`。 |
 | `DATABASE_URL` | 应用库连接串，默认 `mysql+asyncmy://root:root@localhost:3306/mewhelp`。 |
 | `TEST_DATABASE_URL` | 集成测试库连接串，默认 `mysql+asyncmy://root:root@localhost:3306/mewhelp_test`。 |
 
-所选上游需要支持 Chat Completions 工具调用、流式输出和售后提取使用的 `response_format: json_schema`。启动 Docker 后在项目根目录运行以下命令。
+所选上游需要支持 Chat Completions 工具调用、流式输出、意图分类使用的 JSON 模式和售后提取使用的 `response_format: json_schema`。启动 Docker 后在项目根目录运行以下命令。
 
 ```sh
 docker compose up -d --wait
@@ -50,7 +52,9 @@ make judge-check
 
 ## 聊天页面
 
-服务启动后，在浏览器打开客服聊天页。工具调用会在气泡里显示徽章，查询期间显示等待动画，有工具时最终回复逐段显示。直答以一帧返回。浏览器保存会话 ID，刷新后可继续追问，点击「新对话」开始独立会话。`Enter` 发送，`Shift + Enter` 换行。 [打开客服聊天页](http://127.0.0.1:8000/)
+服务启动后，在浏览器打开客服聊天页。工具调用会在气泡里显示徽章，查询期间显示等待动画，最终答复以 SSE 发送。浏览器保存会话 ID，刷新后可继续追问，点击「新对话」开始独立会话。`Enter` 发送，`Shift + Enter` 换行。 [打开客服聊天页](http://127.0.0.1:8000/)
+
+投诉会显示「转人工」和「建工单」。转人工在浏览器里模拟。建工单时填写反馈类别和描述，提交后显示工单号。也可以直接继续对话。
 
 [接口文档](http://127.0.0.1:8000/docs)也可在同一服务中查看。
 
@@ -58,9 +62,11 @@ make judge-check
 
 `POST /api/chat` 接收 `user_id`、`message` 和可选的 `conversation_id`。省略会话 ID 会创建新会话。续接时发送同一 `user_id` 和上次返回的会话 ID。本轮消息单独超出 token 预算时返回 HTTP 422。
 
-流式响应发送工具事件 `{"event":"tool","name":"query_logistics"}`、可选的引用事件 `{"event":"citations","items":[…]}`、回答 `{"delta":"…"}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
+流式响应发送工具事件 `{"event":"tool","name":"query_logistics"}`、可选的引用事件 `{"event":"citations","items":[…]}`、回答 `{"delta":"…"}`、可选的动作事件 `{"event":"actions","items":[…]}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
 
-`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls` 和 `tool_results`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
+`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls`、`tool_results` 和 `suggested_actions`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
+
+`POST /api/actions/create-ticket` 接收 `conversation_id`、`ticket_type` 和 `description`，返回 `ticket_no` 和 `status`。反馈类别为售后、投诉或咨询，工单创建时为待处理。
 
 `POST /api/extract` 接收 `text`，返回 `order_id`、`request_type` 和 `expected_solution`。订单号缺失时返回 `null`。诉求类型为退款、换货、维修、投诉或其他。上游失败或输出无法解析时返回 HTTP 502。
 
@@ -81,8 +87,8 @@ curl -fsS http://127.0.0.1:8000/api/extract -H 'Content-Type: application/json' 
 # 单测与 MySQL 集成测试，也可用 make test
 uv run --locked pytest -v
 
-# 没有运行 MySQL 时，仅执行离线测试
-uv run --locked pytest -m 'not mysql'
+# 仅执行离线测试
+uv run --locked pytest -m 'not mysql and not milvus'
 
 # 配置真实上游并启动服务后，从另一个终端运行
 uv run --locked python -X utf8 scripts/smoke_toolcall.py
@@ -91,8 +97,19 @@ uv run --locked python -X utf8 scripts/eval_extract.py
 uv run --locked python -X utf8 scripts/demo_chat.py
 ```
 
-`make eval-agent` 运行工具选择评估，`bash scripts/demo_agent.sh` 显示三条验收问题的 JSON 轨迹。也可以在聊天页逐条验收。
+`make eval-agent` 验证非流式接口，`bash scripts/demo_agent.sh` 显示三条样例的 JSON 响应。第 5 章提供以下验证命令。
 
-1. 「订单 1001 的物流到哪了」显示 `query_logistics` 徽章并根据工具结果作答。
-2. 「退货政策是什么」显示 `query_faq` 徽章，列出退货期限、商品要求和具体规则，并给出温馨提示。
-3. 「邮费是多少」触发 `query_faq`，召回「运费怎么算」，回复满 99 元包邮、未满收取 10 元及偏远地区另计。在 `/kb` 可同时查看这条问法的召回分数与知识块。
+```sh
+make smoke-langgraph
+make demo-ch05
+make eval-intent
+make eval-ch05
+```
+
+`make eval-ch05` 使用真实服务、MySQL 与 SQLite checkpoint。若服务使用自定义端口或 checkpoint 路径，可运行 `uv run --locked python -X utf8 -m scripts.eval_ch05 --base-url http://127.0.0.1:8000 --checkpoint-db data/ch05_checkpoints.sqlite` 并替换对应值。验收会创建一条标记为第 5 章验收的工单。
+
+1. 「退货政策是什么」返回可点击的引用，应用日志出现 `route=knowledge` 和 `forced_rag=True`。
+2. 「订单 1001 的物流到哪了」先显示 `query_order`，再显示使用快递单号的 `query_logistics`。
+3. 「我要投诉」显示两个独立操作。转人工显示转接通知和问候。点建工单会打开空白表单，确认提交后才显示工单号。
+4. 「你好呀」返回固定的闲聊话术。
+5. 「我手机尾号 1001 那个订单发货没？现在到哪了？」用订单工具的 `tracking_no` 继续查物流，日志显示 Agent 步数大于 1。

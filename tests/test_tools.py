@@ -8,14 +8,21 @@ from app.tools.infra import execute_tool_call
 
 
 @pytest.mark.parametrize(("tool", "args", "fields"), [
-    (business.query_order, {"order_id": "1001"}, {"status", "amount", "created_at", "product"}),
+    (business.query_order, {"order_id": "1001"}, {"status", "amount", "created_at", "product", "tracking_no"}),
     (business.query_product, {"product_name": "猫粮"}, {"price", "stock", "spec"}),
-    (business.query_logistics, {"order_id": "1001"}, {"status", "location", "timeline"}),
+    (business.query_logistics, {"tracking_no": "SF123456789012"}, {"status", "location", "timeline"}),
 ])
 async def test_mock_tools_return_repeatable_results(tool, args, fields):
     data = await tool.ainvoke(args)
     assert data == await tool.ainvoke(args)
     assert fields <= data.keys()
+
+
+async def test_demo_order_has_consistent_logistics():
+    order = await business.query_order.ainvoke({"order_id": "1001"})
+    result = await business.query_logistics.ainvoke({"tracking_no": order["tracking_no"]})
+    assert result["tracking_no"] == order["tracking_no"]
+    assert order["status"] == ("已签收" if result["status"] == "已签收" else "已发货")
 
 
 def test_registry_hides_injected_conversation_id_from_model():

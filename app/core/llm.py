@@ -21,6 +21,7 @@ def get_chat_model(streaming: bool = False, temperature: float = 0.3, *, rag: bo
         base_url=settings.rag_chat_base_url if rag else settings.chat_base_url,
         api_key=key,
         streaming=streaming,
+        stream_usage=streaming,
         use_responses_api=False,
         timeout=60,
         max_retries=1 if rag else 0,

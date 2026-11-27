@@ -6,6 +6,12 @@ const messages = document.querySelector("#messages");
 const shortcuts = document.querySelector("#shortcuts");
 const announcement = document.querySelector("#announcement");
 const citationDialog = document.querySelector("#citation-dialog");
+const ticketDialog = document.querySelector("#ticket-dialog");
+const ticketForm = document.querySelector("#ticket-form");
+const ticketDescription = document.querySelector("#ticket-description");
+const ticketError = document.querySelector("#ticket-error");
+const ticketSubmit = document.querySelector("#ticket-submit");
+const ticketCancel = document.querySelector("#ticket-cancel");
 
 const segmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" })
@@ -18,6 +24,7 @@ localStorage.setItem(userKey, userId);
 const storedConversation = Number(localStorage.getItem(conversationKey));
 let conversationId = Number.isSafeInteger(storedConversation) && storedConversation > 0 ? storedConversation : null;
 let activeTurn = null;
+let ticketTarget = null;
 
 function createUserId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -127,6 +134,96 @@ function addFeedback(bubble) {
 
 citationDialog.addEventListener("click", (event) => {
   if (event.target === citationDialog) citationDialog.close();
+});
+
+function addActions(bubble, items, cid) {
+  const bar = document.createElement("div");
+  bar.className = "reply-actions";
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "客服操作");
+  const status = document.createElement("span");
+  status.className = "ticket-result";
+  status.setAttribute("role", "status");
+
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    if (item.type === "transfer_human") {
+      button.textContent = "转人工";
+      button.addEventListener("click", () => {
+        button.disabled = true;
+        const note = document.createElement("p");
+        note.className = "transfer-notice";
+        note.textContent = "已转接人工客服";
+        followLatest(() => {
+          bar.after(note);
+          addMessage("assistant", "您好，我是客服小猫，请问有什么可以帮您的");
+        });
+        announcement.textContent = note.textContent;
+      });
+    } else if (item.type === "create_ticket") {
+      button.textContent = "建工单";
+      button.addEventListener("click", () => {
+        ticketTarget = { cid, button, status };
+        ticketForm.reset();
+        ticketDescription.setCustomValidity("");
+        ticketError.hidden = true;
+        ticketDialog.showModal();
+      });
+    } else {
+      continue;
+    }
+    bar.append(button);
+  }
+
+  if (bar.childElementCount) {
+    bar.append(status);
+    bubble.after(bar);
+  }
+}
+
+ticketCancel.addEventListener("click", () => ticketDialog.close());
+ticketDialog.addEventListener("cancel", (event) => {
+  if (ticketSubmit.disabled) event.preventDefault();
+});
+ticketDialog.addEventListener("click", (event) => {
+  if (event.target === ticketDialog && !ticketSubmit.disabled) ticketDialog.close();
+});
+ticketDescription.addEventListener("input", () => ticketDescription.setCustomValidity(""));
+
+ticketForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!ticketTarget || ticketSubmit.disabled) return;
+  const description = ticketDescription.value.trim();
+  ticketDescription.setCustomValidity(description ? "" : "请输入反馈描述。");
+  if (!ticketForm.reportValidity()) return;
+
+  const { cid, button, status } = ticketTarget;
+  ticketSubmit.disabled = ticketCancel.disabled = true;
+  ticketSubmit.textContent = "提交中…";
+  ticketError.hidden = true;
+  try {
+    const response = await fetch("/api/actions/create-ticket", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: cid, ticket_type: ticketForm.elements.ticket_type.value, description }),
+    });
+    const body = await response.json();
+    if (!response.ok || typeof body.ticket_no !== "string") {
+      throw new Error(typeof body.detail === "string" ? body.detail : "暂时无法创建工单，请稍后重试。");
+    }
+    button.disabled = true;
+    status.textContent = `工单已创建 ${body.ticket_no}`;
+    ticketDialog.close();
+    input.focus();
+  } catch (error) {
+    ticketError.textContent = error instanceof TypeError || error instanceof SyntaxError
+      ? "暂时无法创建工单，请稍后重试。" : error.message;
+    ticketError.hidden = false;
+  } finally {
+    ticketSubmit.disabled = ticketCancel.disabled = false;
+    ticketSubmit.textContent = "提交工单";
+  }
 });
 
 function createTypewriter(bubble, signal) {
@@ -285,6 +382,8 @@ async function submitMessage(event) {
 
   const typewriter = createTypewriter(bubble, turn.signal);
   let citations = [];
+  let actions = [];
+  let replyConversationId = null;
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
@@ -297,17 +396,22 @@ async function submitMessage(event) {
       if (typeof event.delta === "string" && event.delta) typewriter.push(event.delta);
       if (event.event === "tool" && typeof event.name === "string") typewriter.addTool(event.name);
       if (event.event === "citations" && Array.isArray(event.items)) citations = event.items;
+      if (event.event === "actions" && Array.isArray(event.items)) actions = event.items;
       if (event.event === "done" && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
         conversationId = event.conversation_id;
+        replyConversationId = conversationId;
         localStorage.setItem(conversationKey, String(conversationId));
       }
     });
     await typewriter.finish();
     if (activeTurn === turn) {
       delete bubble.dataset.state;
-      if (typewriter.text.trim()) followLatest(() => {
-        addCitations(bubble, citations);
-        addFeedback(bubble);
+      followLatest(() => {
+        if (typewriter.text.trim()) {
+          addCitations(bubble, citations);
+          addFeedback(bubble);
+        }
+        if (actions.length && replyConversationId) addActions(bubble, actions, replyConversationId);
       });
       announcement.textContent = `小喵：${typewriter.text}`;
     }

@@ -2,19 +2,15 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Receive, Scope, Send
 
 from app.config import settings
-from app.core import agent
-from app.core.llm import get_chat_model
 from app.core.memory import trim_history
+from app.graph import runtime
 from app.schemas.chat import ChatRequest
 
 logger = logging.getLogger(__name__)
@@ -38,10 +34,6 @@ class EventStreamResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
 
 
-def get_model() -> BaseChatModel:
-    return get_chat_model()
-
-
 def validate_token_budget(message: str) -> None:
     if not trim_history([HumanMessage(message)], max_tokens=settings.token_budget):
         raise HTTPException(status_code=422, detail="本轮消息超过 token 预算，请缩短后重试")
@@ -53,15 +45,13 @@ def _frame(data: dict, event: str | None = None) -> str:
 
 
 @router.post("/api/chat", response_class=EventStreamResponse)
-async def chat(
-    req: ChatRequest, model: Annotated[BaseChatModel, Depends(get_model)]
-) -> EventStreamResponse:
+async def chat(req: ChatRequest) -> EventStreamResponse:
     validate_token_budget(req.message)
 
     async def event_stream() -> AsyncGenerator[str, None]:
         try:
-            async with aclosing(agent.stream_agent_turn(
-                req.user_id, req.message, req.conversation_id, model
+            async with aclosing(runtime.stream_turn(
+                req.user_id, req.message, req.conversation_id,
             )) as events:
                 async for event in events:
                     kind = event["type"]
@@ -69,11 +59,11 @@ async def chat(
                         yield _frame({"delta": event["text"]})
                     elif kind == "tool":
                         yield _frame({"event": "tool", "name": event["name"]})
-                    elif kind == "citations":
-                        yield _frame({"event": "citations", "items": event["items"]})
-                    else:
+                    elif kind in ("citations", "actions"):
+                        yield _frame({"event": kind, "items": event["items"]})
+                    elif kind == "done":
                         yield _frame({"event": "done", "conversation_id": event["conversation_id"]})
-        except agent.ConversationNotFound:
+        except runtime.ConversationNotFound:
             yield _frame({"message": "会话不存在，请开始新对话"}, "error")
             return
         except SQLAlchemyError as exc:

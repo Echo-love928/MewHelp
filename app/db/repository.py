@@ -126,13 +126,6 @@ async def search_faq(keyword: str) -> list[Faq]:
 async def create_ticket(conversation_id: int, description: str, ticket_type: str) -> str:
     ticket_no = f"T{uuid4().hex[:31]}"
     async with base.async_session.begin() as session:
-        # Lock the parent before inserting the child so parallel tickets for one
-        # conversation acquire their foreign-key and update locks in one order.
-        await session.execute(
-            update(Conversation)
-            .where(Conversation.id == conversation_id)
-            .values(status="已转人工")
-        )
         session.add(Ticket(
             ticket_no=ticket_no,
             conversation_id=conversation_id,

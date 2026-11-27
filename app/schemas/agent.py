@@ -1,6 +1,6 @@
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.chat import ChatRequest
 
@@ -22,8 +22,39 @@ class ToolResultView(BaseModel):
     content: str
 
 
+TicketType = Literal["售后", "投诉", "咨询"]
+TicketDescription = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class TicketDraft(BaseModel):
+    ticket_type: TicketType
+    description: TicketDescription
+
+
+class CreateTicketRequest(TicketDraft):
+    conversation_id: int = Field(strict=True, gt=0, le=2**63 - 1)
+
+
+class CreateTicketResponse(BaseModel):
+    ticket_no: str
+    status: Literal["待处理"]
+
+
+class TransferHumanAction(BaseModel):
+    type: Literal["transfer_human"]
+
+
+class CreateTicketAction(BaseModel):
+    type: Literal["create_ticket"]
+    draft: TicketDraft
+
+
+SuggestedAction = Annotated[TransferHumanAction | CreateTicketAction, Field(discriminator="type")]
+
+
 class AgentResponse(BaseModel):
     conversation_id: int
     answer: str
     tool_calls: list[ToolCallView]
     tool_results: list[ToolResultView]
+    suggested_actions: list[SuggestedAction] = Field(default_factory=list)

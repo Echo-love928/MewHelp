@@ -1,0 +1,28 @@
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import AnyMessage, ToolCall
+from langgraph.graph.message import add_messages
+
+
+def merge_dict(a: dict | None, b: dict | None) -> dict:
+    return {**(a or {}), **(b or {})}
+
+
+class ConversationState(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    user_id: str
+    conversation_id: int
+    intent: str
+    route: str
+    evidence: str
+    citations: list[dict]
+    evidence_strong: bool
+    low_confidence_source: str | None
+    low_confidence_reason: str | None
+    answer: str
+    steps: int
+    tokens_used: int
+    suggested_actions: list[dict]
+    tool_calls: list[ToolCall]
+    tool_results: list[dict]
+    trace: Annotated[dict[str, Any], merge_dict]

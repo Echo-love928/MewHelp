@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Streaming e-commerce customer service and after-sales extraction"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "aiosqlite>=0.20",
     "asyncmy>=0.2.9",
     "fastapi>=0.115,<1",
     "filelock>=3,<4",
@@ -11,6 +12,8 @@ dependencies = [
     "langchain>=1,<2",
     "langchain-openai>=1,<2",
     "langchain-text-splitters>=1,<2",
+    "langgraph>=1,<2",
+    "langgraph-checkpoint-sqlite>=2.0",
     "openai>=2,<4",
     "pydantic-settings>=2,<3",
     "pymilvus==3.0.3",
