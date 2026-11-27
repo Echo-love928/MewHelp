@@ -55,6 +55,7 @@ async def test_engine():
     from sqlalchemy.pool import NullPool
 
     from app.config import settings
+    from app.db.schema import apply_sql_file
 
     url = make_url(settings.test_database_url)
     if url.database != "mewhelp_test":
@@ -68,11 +69,10 @@ async def test_engine():
 
     engine = create_async_engine(url, poolclass=NullPool)
     try:
-        ddl = Path(__file__).resolve().parents[1] / "sql" / "ch02-ddl.sql"
+        sql_dir = Path(__file__).resolve().parents[1] / "sql"
         async with engine.begin() as connection:
-            for statement in ddl.read_text(encoding="utf-8").split(";"):
-                if statement.strip():
-                    await connection.exec_driver_sql(statement)
+            for filename in ("ch02-ddl.sql", "ch03-ddl.sql"):
+                await apply_sql_file(connection, sql_dir / filename)
         yield engine
     finally:
         await engine.dispose()

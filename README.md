@@ -1,6 +1,6 @@
 # MewHelp 电商客服
 
-Python 3.12、FastAPI、LangChain 和 MySQL。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。FAQ、工单和会话消息保存到 MySQL。
+Python 3.12、FastAPI、LangChain、MySQL 和 Milvus Lite。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。知识原文、工单与会话消息保存到 MySQL，政策问答使用 BGE-M3 向量检索。
 
 ## 配置与启动
 
@@ -23,7 +23,26 @@ uv sync --locked
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-MySQL 首次创建数据卷时会运行 `sql/ch02-ddl.sql` 和 `sql/ch02-seed.sql`。`make seed` 可以重复应用 FAQ 种子数据。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 启动应用。
+MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 启动应用。
+
+## Ch03 知识库
+
+在 `.env` 配置 `EMBED_API_KEY`（也接受 `SILICONFLOW_API_KEY`）。嵌入默认使用硅基流动的 `BAAI/bge-m3`，Milvus Lite 数据默认保存在 `data/milvus_knowledge.db`。复用已有 MySQL 数据卷时先执行 `make kb-init` 创建 ch03 两张表。无 GNU Make 的环境可直接运行 `uv run --locked python -X utf8 -m scripts.kb_sql schema`。后台作业按钮使用启动应用时 PATH 中的 GNU Make 和 uv。
+
+启动应用后打开 `/admin`，进入 `/kb` 查看材料、预览切块和录入 Markdown。「离线建库」将三份材料写入 MySQL，「向量化待补块」将 pending 补进 Milvus。向量化中途失败后按同一个按钮即可继续。对话挖知识区可以导入合成历史会话，运行批量抽取并查看暂存记录。
+
+终端可运行同一套建库与验证命令。
+
+```sh
+make smoke-embed
+make kb-preview
+make kb-build
+make kb-vectorize
+make eval-retrieval
+make eval-mining
+```
+
+查询路线为 dense 向量单路。可选配置 `EMBED_BASE_URL`、`EMBED_MODEL`、`KB_MILVUS_URI`、`RETRIEVAL_TOP_K`（默认 3）、`RETRIEVAL_MIN_SCORE`（默认 0.4）见 `.env.example`。开发服务按默认设置监听本机回环地址。
 
 ## 聊天页面
 
@@ -72,4 +91,4 @@ uv run --locked python -X utf8 scripts/demo_chat.py
 
 1. 「订单 1001 的物流到哪了」显示 `query_logistics` 徽章并根据工具结果作答。
 2. 「退货政策是什么」显示 `query_faq` 徽章，列出退货期限、商品要求和具体规则，并给出温馨提示。
-3. 「邮费是多少」触发 `query_faq`。字面匹配查不到「运费怎么算」时，回复说明暂缺具体邮费标准，给出一般参考区间，并以下单页显示的金额为准。
+3. 「邮费是多少」触发 `query_faq`，召回「运费怎么算」，回复满 99 元包邮、未满收取 10 元及偏远地区另计。在 `/kb` 可同时查看这条问法的召回分数与知识块。

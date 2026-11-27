@@ -10,7 +10,6 @@ from app.api.chat import get_model
 from app.db import repository
 from app.db.models import Message, Ticket
 from app.main import app
-from app.tools.business import query_faq
 from app.tools.infra import execute_tool_call
 
 pytestmark = pytest.mark.mysql
@@ -45,11 +44,11 @@ async def test_seed_is_idempotent_and_faq_matches_literal_keywords(db_session_fa
                 if statement.strip():
                     await connection.exec_driver_sql(statement)
 
-    result = await query_faq.ainvoke({"keyword": "退货政策"})
-    assert len(result["hits"]) == 1
-    assert "7 天无理由" in result["hits"][0]["answer"]
-    assert (await query_faq.ainvoke({"keyword": "邮费"}))["hits"] == []
-    assert (await query_faq.ainvoke({"keyword": "运费"}))["hits"][0]["question"] == "运费怎么算"
+    rows = await repository.search_faq("退货政策")
+    assert len(rows) == 1
+    assert "7 天无理由" in rows[0].answer
+    assert await repository.search_faq("邮费") == []
+    assert (await repository.search_faq("运费"))[0].question == "运费怎么算"
     assert await repository.search_faq("%") == []
 
 

@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from langchain_core.tools import InjectedToolArg, tool
 from pydantic import StringConstraints
 
+from app.core import retrieval
 from app.db import repository
 
 OrderId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
@@ -53,10 +54,10 @@ async def query_logistics(order_id: OrderId) -> dict:
 @tool
 async def query_faq(keyword: Keyword) -> dict:
     """查常见政策、规则和流程。keyword 填用户原话中的简短关键词，例如「退货政策」。"""
-    rows = await repository.search_faq(keyword)
+    rows = await retrieval.search_knowledge(keyword)
     if not rows:
         return {"hits": [], "message": f"未找到与「{keyword}」相关的常见问题"}
-    return {"hits": [{"question": row.question, "answer": row.answer} for row in rows]}
+    return {"hits": [{"question": row["question"], "answer": row["answer"]} for row in rows]}
 
 
 @tool

@@ -6,9 +6,14 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "asyncmy>=0.2.9",
     "fastapi>=0.115,<1",
+    "filelock>=3,<4",
     "langchain>=1,<2",
     "langchain-openai>=1,<2",
+    "langchain-text-splitters>=1,<2",
+    "milvus-lite==3.2.2",
+    "openai>=2,<4",
     "pydantic-settings>=2,<3",
+    "pymilvus==3.0.3",
     "sqlalchemy[asyncio]>=2.0.0,<2.1",
     "uvicorn[standard]>=0.34,<1",
 ]

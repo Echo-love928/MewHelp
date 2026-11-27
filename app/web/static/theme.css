@@ -1,0 +1,51 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  color: #30242a;
+  background: #f9dfb5;
+  --ink: #34262e;
+  --muted: #73574d;
+  --canvas: #fff4df;
+  --paper: #fffaf0;
+  --apricot: #ffa35f;
+  --coral: #ff896d;
+  --focus: #873d24;
+  --shadow: 3px 3px 0 var(--ink);
+  --grid-background:
+    linear-gradient(#9a673022 1px, transparent 1px),
+    linear-gradient(90deg, #9a673022 1px, transparent 1px),
+    radial-gradient(ellipse at 30% 0%, #ffecd1, transparent 72%);
+  --grid-size: 24px 24px, 24px 24px, 100% 100%;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  aspect-ratio: 1;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+.cat-mark {
+  --silhouette: polygon(0 0, 26% 0, 26% 23%, 74% 23%, 74% 0, 100% 0, 100% 87%, 88% 87%, 88% 100%, 12% 100%, 12% 87%, 0 87%);
+  position: relative;
+  width: 25px;
+  aspect-ratio: 1.18;
+  background: var(--ink);
+  clip-path: var(--silhouette);
+}
+
+.cat-mark::before {
+  position: absolute;
+  inset: 2px;
+  background:
+    linear-gradient(var(--ink), var(--ink)) 24% 59% / 13% 15% no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 76% 59% / 13% 15% no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 50% 80% / 13% 10% no-repeat,
+    var(--apricot);
+  clip-path: var(--silhouette);
+  content: "";
+}

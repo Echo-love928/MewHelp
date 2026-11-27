@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9dfb5">
+  <title>知识库 · MewHelp</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script src="/static/admin.js" defer></script>
+  <script src="/static/kb.js" defer></script>
+</head>
+<body data-admin-page="kb">
+  <header id="admin-nav"></header>
+  <main class="console">
+    <div class="page-heading">
+      <div>
+        <h1>知识库</h1>
+        <p>录入客服知识、补齐向量，验证用户问法能召回哪些内容。</p>
+      </div>
+      <button type="button" id="refresh">刷新读数</button>
+    </div>
+    <p id="refresh-note" class="notice muted" role="status" hidden></p>
+    <dl class="metrics" aria-label="知识库库存">
+      <div><dt>知识块</dt><dd id="metric-total">—</dd></div>
+      <div><dt>待向量化</dt><dd id="metric-pending">—</dd></div>
+      <div><dt>Milvus 向量</dt><dd id="metric-milvus">—</dd></div>
+      <div><dt>关键条款</dt><dd id="metric-key_clauses">—</dd></div>
+      <div><dt>双写状态</dt><dd id="metric-consistent">—</dd></div>
+    </dl>
+
+    <div class="dashboard">
+      <section class="panel panel-wide" id="ingest">
+        <header class="panel-heading"><h2>手工录入</h2><button type="button" id="sample">填入示例</button></header>
+        <form id="document-form">
+          <label for="content-type">内容类型</label>
+          <select id="content-type">
+            <option value="policy">政策</option>
+            <option value="manual">手册</option>
+            <option value="faq">常见问题</option>
+            <option value="mined">对话问答</option>
+          </select>
+          <label for="markdown">Markdown 正文</label>
+          <textarea id="markdown" rows="7" maxlength="100000" placeholder="## 章节标题&#10;&#10;在此输入规则、说明或问答正文。" required></textarea>
+          <div class="actions">
+            <button type="button" id="preview-button">切块预览</button>
+            <button type="submit" class="primary" id="ingest-button">录入知识库</button>
+          </div>
+          <label class="check"><input type="checkbox" id="auto-vectorize"> 入库后补齐向量</label>
+        </form>
+        <p id="document-note" class="notice" role="status" hidden></p>
+        <div id="chunk-preview" aria-label="切块结果"></div>
+      </section>
+
+      <section class="panel" id="materials">
+        <header class="panel-heading"><h2>建库材料</h2></header>
+        <p class="muted section-description">离线建库会将这里的 Markdown 材料录入 MySQL。</p>
+        <div id="sources" class="source-list"></div>
+        <div id="material-jobs" class="jobs"></div>
+      </section>
+
+      <section class="panel panel-half" id="mining">
+        <header class="panel-heading"><h2>对话挖知识</h2></header>
+        <dl class="mini-metrics" id="staging-metrics">
+          <div><dt>待去重</dt><dd data-staging="extracted">—</dd></div>
+          <div><dt>保留</dt><dd data-staging="kept">—</dd></div>
+          <div><dt>丢弃</dt><dd data-staging="discarded">—</dd></div>
+          <div><dt>批次</dt><dd data-staging="batches">—</dd></div>
+        </dl>
+        <details id="staging-details">
+          <summary>查看暂存明细</summary>
+          <label for="staging-filter">筛选状态</label>
+          <select id="staging-filter">
+            <option value="">全部</option><option value="extracted">待去重</option>
+            <option value="kept">保留</option><option value="discarded">丢弃</option>
+          </select>
+          <p id="staging-note" class="notice muted" role="status" hidden></p>
+          <div id="staging-rows" class="result-list"></div>
+          <button type="button" id="staging-more" hidden>加载下一页</button>
+        </details>
+        <div id="mining-jobs" class="jobs"></div>
+      </section>
+
+      <section class="panel panel-half" id="vector">
+        <header class="panel-heading"><h2>向量化与双写</h2></header>
+        <dl class="mini-metrics">
+          <div><dt>待向量化</dt><dd id="vector-pending">—</dd></div>
+          <div><dt>已向量化</dt><dd id="vector-done">—</dd></div>
+          <div><dt>Milvus 向量</dt><dd id="vector-milvus">—</dd></div>
+        </dl>
+        <button type="button" class="primary" id="vectorize">向量化待补块</button>
+        <p id="vector-note" class="notice" role="status" hidden></p>
+        <div id="vector-jobs" class="jobs"></div>
+      </section>
+
+      <section class="panel panel-wide" id="search">
+        <header class="panel-heading"><h2>检索自测</h2></header>
+        <form id="search-form">
+          <label for="query">用户问法</label>
+          <input id="query" maxlength="512" placeholder="例如：邮费是多少" required>
+          <div class="presets" aria-label="示例问法">
+            <button type="button" data-query="邮费是多少">邮费是多少</button>
+            <button type="button" data-query="买了不喜欢可以寄回吗">买了不喜欢可以寄回吗</button>
+          </div>
+          <div class="search-options">
+            <div><label for="route">检索路线</label><select id="route"><option value="dense">Dense 向量单路</option></select></div>
+            <div><label for="top-k">Top-K</label><input id="top-k" type="number" min="1" max="30" placeholder="默认"></div>
+            <button class="primary" type="submit" id="search-button">检索</button>
+          </div>
+        </form>
+        <p id="search-note" class="notice" role="status" hidden></p>
+        <div id="search-results" class="result-list"></div>
+      </section>
+
+      <section class="panel" id="recent">
+        <header class="panel-heading"><h2>最近入库</h2></header>
+        <div id="recent-rows" class="result-list"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,20 +1,8 @@
 :root {
-  color-scheme: light;
-  font-family: system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  color: #30242a;
-  background: #f9dfb5;
-  --ink: #34262e;
-  --muted: #73574d;
-  --canvas: #fff4df;
-  --paper: #fffaf0;
-  --apricot: #ffa35f;
-  --coral: #ff896d;
-  --focus: #873d24;
   --gutter: clamp(16px, 4vw, 44px);
   --section-padding: clamp(14px, 3vw, 28px);
   --avatar-size: 32px;
   --message-gap: 12px;
-  --shadow: 3px 3px 0 var(--ink);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -27,11 +15,8 @@ body {
   display: grid;
   place-items: center;
   padding: var(--gutter);
-  background-image:
-    linear-gradient(#9a673022 1px, transparent 1px),
-    linear-gradient(90deg, #9a673022 1px, transparent 1px),
-    radial-gradient(ellipse at 30% 0%, #ffecd1, transparent 72%);
-  background-size: 24px 24px, 24px 24px, 100% 100%;
+  background-image: var(--grid-background);
+  background-size: var(--grid-size);
 }
 
 button, textarea { font: inherit; }
@@ -73,38 +58,6 @@ button:disabled { cursor: default; }
   background: var(--apricot);
 }
 
-.avatar {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 46px;
-  aspect-ratio: 1;
-  border: 2px solid var(--ink);
-  background: var(--paper);
-  box-shadow: var(--shadow);
-}
-
-.cat-mark {
-  --silhouette: polygon(0 0, 26% 0, 26% 23%, 74% 23%, 74% 0, 100% 0, 100% 87%, 88% 87%, 88% 100%, 12% 100%, 12% 87%, 0 87%);
-  position: relative;
-  width: 25px;
-  aspect-ratio: 1.18;
-  background: var(--ink);
-  clip-path: var(--silhouette);
-}
-
-.cat-mark::before {
-  position: absolute;
-  inset: 2px;
-  background:
-    linear-gradient(var(--ink), var(--ink)) 24% 59% / 13% 15% no-repeat,
-    linear-gradient(var(--ink), var(--ink)) 76% 59% / 13% 15% no-repeat,
-    linear-gradient(var(--ink), var(--ink)) 50% 80% / 13% 10% no-repeat,
-    var(--apricot);
-  clip-path: var(--silhouette);
-  content: "";
-}
-
 .chat-heading h1 {
   margin: 0;
   font-size: clamp(1rem, 3vw, 1.25rem);
@@ -132,6 +85,7 @@ button:disabled { cursor: default; }
 
 .new-chat:hover { background: #ffe3b8; }
 .new-chat span { margin-inline-end: 2px; }
+.admin-link { color: inherit; font-size: 13px; white-space: nowrap; }
 
 .transcript {
   min-width: 0;

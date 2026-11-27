@@ -1,0 +1,22 @@
+[
+  {
+    "query": "邮费是多少",
+    "expect_answer_contains": "满 99 元包邮"
+  },
+  {
+    "query": "下单以后什么时候寄出来",
+    "expect_answer_contains": "48 小时"
+  },
+  {
+    "query": "买了不喜欢可以寄回吗",
+    "expect_answer_contains": "7 天无理由"
+  },
+  {
+    "query": "能给我开电子票吗",
+    "expect_answer_contains": "3 个工作日"
+  },
+  {
+    "query": "取消购买后怎么把钱退回来",
+    "expect_answer_contains": "原路退回"
+  }
+]
