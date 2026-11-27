@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.jobs import verify_write_origin
+from app.config import settings
 from app.core import jobs, retrieval
 from app.core.embeddings import EmbeddingsUnavailable
 from app.db import repository
@@ -43,7 +44,7 @@ class DocInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     markdown: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100_000)] | None = None
     filename: str | None = Field(default=None, max_length=80)
-    content_type: Literal["faq", "manual", "policy", "mined"] | None = None
+    content_type: Literal["faq", "manual", "policy", "spec", "mined"] | None = None
 
     def chunks(self) -> list[Chunk]:
         if self.filename is not None and self.markdown is None and self.content_type is None:
@@ -126,7 +127,7 @@ async def overview():
     return {
         "inventory": stock, "staging": staging, "recent": recent,
         "sources": await asyncio.to_thread(_material_summaries),
-        "jobs": jobs.list_jobs(),
+        "jobs": [job for job in jobs.list_jobs() if job["name"] != "eval-rag"],
     }
 
 
@@ -156,7 +157,8 @@ async def ingest(payload: IngestInput, request: Request):
     verify_write_origin(request)
     chunks = _build(payload)
     try:
-        result = await dualwrite.write_pending(chunks)
+        previous = sources.PREVIOUS_SECTIONS.get(payload.filename)
+        result = await dualwrite.write_pending(chunks, previous) if previous else await dualwrite.write_pending(chunks)
     except Timeout as exc:
         raise HTTPException(409, _upstream_message(exc)) from exc
     except SQLAlchemyError as exc:
@@ -192,7 +194,8 @@ async def vectorize(request: Request):
 @router.post("/search")
 async def search(payload: SearchInput):
     try:
-        return {"route": "dense", "hits": await retrieval.search_knowledge(payload.query, payload.top_k)}
+        hits = await retrieval.search_knowledge(payload.query, payload.top_k, strategy="vector")
+        return {"route": "dense", "hits": [hit for hit in hits if hit["score"] >= settings.retrieval_min_score]}
     except Exception as exc:
         log.warning("知识检索失败 (%s)", type(exc).__name__)
         raise HTTPException(502, _upstream_message(exc)) from exc

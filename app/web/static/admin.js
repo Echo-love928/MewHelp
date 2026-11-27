@@ -1,6 +1,7 @@
 (() => {
   const modules = [
     {id: "kb", label: "知识库", href: "/kb"},
+    {id: "rag-eval", label: "RAG 评估", href: "/rag-eval"},
     {id: "review", label: "审核队列"},
     {id: "topics", label: "问题池"},
     {id: "acceptance", label: "验收看板"},
@@ -157,7 +158,7 @@
       card.append(heading, node("p", state.summary, "module-summary"));
       if (state.metrics) card.append(stats(state.metrics));
       if (module.href) {
-        const link = node("a", "进入知识库", "primary button-link");
+        const link = node("a", `进入${module.label}`, "primary button-link");
         link.href = module.href;
         card.append(link);
       }

@@ -2,6 +2,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -14,7 +15,7 @@ LOG_DIR = ROOT_DIR / "log" / "acceptance"
 @dataclass(frozen=True)
 class JobSpec:
     label: str
-    argv: tuple[str, str]
+    argv: tuple[str, ...]
     heavy: bool = False
 
 
@@ -25,6 +26,7 @@ JOBS = {
     "kb-mine": JobSpec("对话挖知识", ("make", "kb-mine"), heavy=True),
     "kb-vectorize": JobSpec("补齐待向量化知识", ("make", "kb-vectorize")),
     "kb-reset": JobSpec("清空知识库", ("make", "kb-reset"), heavy=True),
+    "eval-rag": JobSpec("四策略 RAG 评估", (sys.executable, "-X", "utf8", "-m", "scripts.eval_ch04"), heavy=True),
 }
 
 
@@ -100,7 +102,7 @@ def start(name: str) -> dict:
             raise JobBusy("该作业仍在运行")
         executable = shutil.which(spec.argv[0])
         if executable is None:
-            raise JobUnavailable("启动应用的环境中找不到 GNU Make")
+            raise JobUnavailable("启动应用的环境中找不到该作业所需的程序")
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         options = (
             {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
@@ -116,7 +118,7 @@ def start(name: str) -> dict:
                     **options,
                 )
         except OSError as exc:
-            raise JobUnavailable("无法启动作业，请检查 GNU Make 和日志目录") from exc
+            raise JobUnavailable("无法启动作业，请检查运行环境与日志目录") from exc
         _runs[name] = Run(process)
         return _status(name, include_log=True)
 

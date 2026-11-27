@@ -130,3 +130,42 @@ async def test_client_disconnect_closes_model_stream_and_unlocks_session(fake_re
     assert closed.is_set()
     assert not lock.locked()
     assert [row.role for row in fake_repository[cid]] == ["user", "assistant", "tool"]
+
+
+async def test_rag_sse_uses_shared_generation_context_and_citations(client, fake_repository, monkeypatch):
+    from langchain_core.messages import ToolMessage
+
+    from app.tools.infra import ToolRun
+
+    class Router(ToolModel):
+        async def ainvoke(self, _messages):
+            return AIMessage(content="", tool_calls=[{
+                "id": "faq1", "name": "query_faq", "args": {"keyword": "邮费到底怎么算"},
+            }])
+
+    class Generator:
+        async def astream(self, context):
+            assert "邮费到底怎么算" in context[1].text
+            assert "[1] 购物 / 运费" in context[1].text
+            yield AIMessageChunk(content="满 99 元包邮[1]。")
+
+    citations = [{"n": 1, "chunk_id": 15, "section_path": "购物 / 运费", "question": "运费", "answer": "满 99 元包邮"}]
+
+    async def run_tool(call, _cid, _invalid):
+        return ToolRun(call['id'], call['name'], True, ToolMessage(tool_call_id=call['id'], content="证据充分"), citations)
+
+    def build_model(*, rag):
+        assert rag
+        return Generator()
+
+    monkeypatch.setitem(app.dependency_overrides, chat_api.get_model, Router)
+    monkeypatch.setattr(agent, "_run_tool", run_tool)
+    monkeypatch.setattr(agent, "get_chat_model", build_model)
+    *frames, _sentinel = parse_events(await chat(client, "邮费到底怎么算"))
+    assert [json.loads(frame['data']) for frame in frames] == [
+        {"event": "tool", "name": "query_faq"},
+        {"event": "citations", "items": citations},
+        {"delta": "满 99 元包邮[1]。"},
+        {"event": "done", "conversation_id": 1},
+    ]
+    assert fake_repository[1][-1].content == "满 99 元包邮[1]。"

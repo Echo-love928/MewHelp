@@ -1,6 +1,6 @@
 # MewHelp 电商客服
 
-Python 3.12、FastAPI、LangChain、MySQL 和 Milvus Lite。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。知识原文、工单与会话消息保存到 MySQL，政策问答使用 BGE-M3 向量检索。
+Python 3.12、FastAPI、LangChain、MySQL 和 Milvus Standalone。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
 
 ## 配置与启动
 
@@ -25,24 +25,28 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 启动应用。
 
-## Ch03 知识库
+## 知识库与 RAG 评估
 
-在 `.env` 配置 `EMBED_API_KEY`（也接受 `SILICONFLOW_API_KEY`）。嵌入默认使用硅基流动的 `BAAI/bge-m3`，Milvus Lite 数据默认保存在 `data/milvus_knowledge.db`。复用已有 MySQL 数据卷时先执行 `make kb-init` 创建 ch03 两张表。无 GNU Make 的环境可直接运行 `uv run --locked python -X utf8 -m scripts.kb_sql schema`。后台作业按钮使用启动应用时 PATH 中的 GNU Make 和 uv。
+在 `.env` 配置 `EMBED_API_KEY` 或 `SILICONFLOW_API_KEY`。默认的硅基流动重排和 GLM‑5.2 同样可使用这组密钥。自定义上游时分别设置 `RERANK_*` 与 `RAG_CHAT_*`。Milvus Standalone 默认监听 `http://localhost:19530`，已有 `KB_MILVUS_URI` 指向 Lite 文件的配置需要更新。
 
-启动应用后打开 `/admin`，进入 `/kb` 查看材料、预览切块和录入 Markdown。「离线建库」将三份材料写入 MySQL，「向量化待补块」将 pending 补进 Milvus。向量化中途失败后按同一个按钮即可继续。对话挖知识区可以导入合成历史会话，运行批量抽取并查看暂存记录。
+复用 MySQL 数据卷时，先运行 `make kb-init rag-init` 更新表结构。`make kb-build` 导入四份材料并原地更新对应的 ch03 来源块。`make kb-vectorize` 会把已有 MySQL 知识块按原 ID 补入新集合。向量化中途失败后可继续执行同一命令。
 
 终端可运行同一套建库与验证命令。
 
 ```sh
 make smoke-embed
+make smoke-rag
 make kb-preview
 make kb-build
 make kb-vectorize
-make eval-retrieval
-make eval-mining
+make eval-check
+make eval-rag
+make judge-check
 ```
 
-查询路线为 dense 向量单路。可选配置 `EMBED_BASE_URL`、`EMBED_MODEL`、`KB_MILVUS_URI`、`RETRIEVAL_TOP_K`（默认 3）、`RETRIEVAL_MIN_SCORE`（默认 0.4）见 `.env.example`。开发服务按默认设置监听本机回环地址。
+没有 GNU Make 时，可以用 `uv run --locked python -X utf8 -m scripts.kb_sql schema` 和 `uv run --locked python -X utf8 -m scripts.kb_sql rag` 建表，再依次用模块 `scripts.build_kb`、`scripts.vectorize_kb`、`scripts.validate_eval_ch04` 和 `scripts.eval_ch04` 执行对应步骤。
+
+从 `/admin` 进入 `/kb` 可以预览材料、检索和维护知识块。`/rag-eval` 可查看四策略报告、处置编造个案和重跑评估。报告位于 `data/ch04/reports/rag_eval.json` 和 `rag_eval.txt`。裁判回归使用已有的人工处置和当时的证据快照。
 
 ## 聊天页面
 
@@ -54,7 +58,7 @@ make eval-mining
 
 `POST /api/chat` 接收 `user_id`、`message` 和可选的 `conversation_id`。省略会话 ID 会创建新会话。续接时发送同一 `user_id` 和上次返回的会话 ID。本轮消息单独超出 token 预算时返回 HTTP 422。
 
-流式响应依次发送工具事件 `{"event":"tool","name":"query_logistics"}`、回答 `{"delta":"…"}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
+流式响应发送工具事件 `{"event":"tool","name":"query_logistics"}`、可选的引用事件 `{"event":"citations","items":[…]}`、回答 `{"delta":"…"}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
 
 `POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls` 和 `tool_results`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
 

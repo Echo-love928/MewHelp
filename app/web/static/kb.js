@@ -12,7 +12,7 @@
   };
   const stagingPhase = {extracted: "待去重", kept: "保留", discarded: "丢弃"};
   const featureLabels = {recursive: "递归切分", sentence_overlap: "句末重叠", table_split: "表格按行拆"};
-  const contentTypes = {policy: "政策", manual: "手册", faq: "常见问题", mined: "对话问答"};
+  const contentTypes = {policy: "政策", manual: "手册", faq: "常见问题", spec: "商品规格", mined: "对话问答"};
   const cards = new Map();
   let stagingCursor = null;
   let stagingVersion = 0;
@@ -123,7 +123,7 @@
       for (const count of document.querySelectorAll("[data-staging]")) {
         count.textContent = data.staging?.[count.dataset.staging] ?? "读不到";
       }
-      for (const job of data.jobs) mountJob(job);
+      for (const job of data.jobs) if (jobAreas[job.name]) mountJob(job);
       if ($("staging-details").open) loadStaging();
       notice("refresh-note");
     } catch (error) {
@@ -149,7 +149,7 @@
       if (version === documentVersion) {
         renderChunks(data, payload.filename || "Markdown 正文");
         notice("document-note", ingest ?
-          "已入库 " + data.inserted + " 块，跳过 " + data.skipped + " 块，补齐向量 " + data.vectorized + " 块。" :
+          "已入库 " + data.inserted + " 块，更新 " + (data.refreshed || 0) + " 块，跳过 " + data.skipped + " 块，补齐向量 " + data.vectorized + " 块。" :
           "预览已更新。");
       }
       if (ingest) refresh();

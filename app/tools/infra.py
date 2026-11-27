@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from langchain_core.messages import ToolCall, ToolMessage
 from pydantic import ValidationError
@@ -17,6 +17,9 @@ class ToolRun:
     name: str
     ok: bool
     tool_message: ToolMessage
+    citations: list[dict] = field(default_factory=list)
+    low_confidence_source: str | None = None
+    low_confidence_reason: str | None = None
 
 
 def tool_error(call_id: str, name: str, message: str) -> ToolRun:
@@ -41,10 +44,14 @@ async def execute_tool_call(
     for attempt in range(retries + 1):
         try:
             result = await asyncio.wait_for(tool.ainvoke(args), timeout=timeout)
+            citations = result.pop("citations", []) if name == "query_faq" else []
+            if citations:
+                result.pop("evidence", None)
+            source = result.get("source") if name == "query_faq" and result.get("sufficient") is False else None
             content = json.dumps(result, ensure_ascii=False)
             return ToolRun(call_id, name, True, ToolMessage(
                 content=content, tool_call_id=call_id, name=name
-            ))
+            ), citations, source, result.get("reason") if source else None)
         except ValidationError:
             return tool_error(call_id, name, "参数校验失败")
         except Exception as exc:

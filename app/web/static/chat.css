@@ -324,3 +324,49 @@ button:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.citation-marker {
+  border: 0;
+  padding: 1px 3px;
+  background: transparent;
+  color: #215481;
+  font: inherit;
+  font-size: .76rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+.citation-marker:hover { text-decoration: underline; }
+#citation-dialog {
+  width: min(610px, calc(100% - 32px));
+  max-height: 85dvh;
+  padding: 0;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+#citation-dialog::backdrop { background: #34262e91; }
+.citation-panel { padding: 18px 22px; }
+.citation-panel h2 { margin: 0 0 6px; font-size: 1.125rem; overflow-wrap: anywhere; }
+.citation-panel form { float: right; margin: 0 0 6px 12px; }
+.citation-question { margin: 0 0 12px; color: var(--muted); }
+.citation-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-feedback { display: flex; align-items: center; gap: 7px; margin-top: 8px; color: var(--muted); font-size: .78rem; }
+.reply-feedback button, .citation-panel button {
+  min-width: 36px;
+  min-height: 34px;
+  padding: 2px 8px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+}
+.reply-feedback button:hover:not(:disabled), .citation-panel button:hover { background: var(--canvas); }
+.reply-feedback button:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: none; }
+.reply-feedback button:disabled { cursor: default; opacity: .44; box-shadow: none; }
+.reply-feedback button[aria-pressed="true"] { background: var(--apricot); opacity: 1; }
+.citation-marker:focus-visible, .reply-feedback button:focus-visible, .citation-panel button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

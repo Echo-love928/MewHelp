@@ -8,6 +8,20 @@ SOURCE_TYPES = {
     "product-faq.md": "faq",
     "return-policy.md": "policy",
     "after-sales-manual.md": "manual",
+    "product-specs.md": "spec",
+}
+
+# A matching ch03 source row is refreshed in place when its section was expanded in ch04.
+PREVIOUS_SECTIONS = {
+    "product-faq.md": {
+        "小喵臻选客服常见问题 / 如何申请退款": "如何申请退款",
+        "小喵臻选客服常见问题 / 换货流程": "换货流程怎么走",
+        "小喵臻选客服常见问题 / 发货时效": "发货时效多久",
+        "小喵臻选客服常见问题 / 运费怎么算": "运费怎么算",
+        "小喵臻选客服常见问题 / 发票如何开具": "发票如何开具",
+    },
+    "return-policy.md": {"小喵臻选退货政策 / 退货政策": "适用范围"},
+    "after-sales-manual.md": {"小喵臻选售后手册 / 保修说明": "保修说明"},
 }
 
 

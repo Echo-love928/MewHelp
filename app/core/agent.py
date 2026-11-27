@@ -11,7 +11,8 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from app.config import settings
 from app.core.llm import get_chat_model
 from app.core.memory import trim_history
-from app.core.prompts import AGENT_SYSTEM
+from app.core.prompts import AGENT_SYSTEM, RAG_REFUSAL
+from app.core.rag import answer_messages, format_evidence
 from app.db import repository
 from app.tools.infra import ToolRun, execute_tool_call, tool_error
 from app.tools.registry import get_all_tools
@@ -35,12 +36,23 @@ class AgentResult:
 @dataclass
 class _PreparedTurn:
     conversation_id: int
+    raw_question: str
     messages: list[BaseMessage]
     first_reply: AIMessage
     tool_runs: list[ToolRun]
 
     def final_context(self) -> list[BaseMessage]:
         return [*self.messages, self.first_reply, *(run.tool_message for run in self.tool_runs)]
+
+    def rag_refusal(self) -> bool:
+        successful = [run for run in self.tool_runs if run.ok]
+        return bool(successful) and all(run.low_confidence_source for run in successful)
+
+    def generation(self, default_model: BaseChatModel) -> tuple[BaseChatModel, list[BaseMessage]]:
+        if all(run.name == "query_faq" and run.citations for run in self.tool_runs):
+            citations = [item for run in self.tool_runs for item in run.citations]
+            return get_chat_model(rag=True), answer_messages(self.raw_question, citations)
+        return default_model, self.final_context()
 
 
 async def _prepare_turn(
@@ -79,12 +91,24 @@ async def _prepare_turn(
         runs = await asyncio.gather(*(
             _run_tool(call, conversation_id, invalid_ids) for call in calls
         ))
+        citation_offset = 0
+        recorded_sources = set()
         for run in runs:
+            if run.low_confidence_source and run.low_confidence_source not in recorded_sources:
+                await repository.insert_low_confidence(
+                    conversation_id, message, run.low_confidence_source, run.low_confidence_reason,
+                )
+                recorded_sources.add(run.low_confidence_source)
+            if run.citations:
+                for item in run.citations:
+                    citation_offset += 1
+                    item["n"] = citation_offset
+                run.tool_message.content = "证据充足，请据编号证据回答。\n\n" + format_evidence(run.citations)
             await repository.append_message(
                 conversation_id, "tool", content=run.tool_message.content,
                 tool_call_id=run.tool_call_id,
             )
-        yield _PreparedTurn(conversation_id, messages, reply, runs)
+        yield _PreparedTurn(conversation_id, message, messages, reply, runs)
 
 
 def _normalize_calls(reply: AIMessage) -> tuple[list[ToolCall], set[str]]:
@@ -107,6 +131,8 @@ def _normalize_calls(reply: AIMessage) -> tuple[list[ToolCall], set[str]]:
 async def _run_tool(call: ToolCall, conversation_id: int, invalid_ids: set[str]) -> ToolRun:
     if call["id"] in invalid_ids:
         return tool_error(call["id"], call["name"], "参数不是有效的 JSON 对象")
+    if call["name"] == "query_faq":
+        return await execute_tool_call(call, conversation_id, timeout=75)
     return await execute_tool_call(call, conversation_id)
 
 
@@ -120,7 +146,11 @@ async def run_agent_turn(
                 continue
             answer = step.first_reply.text
             if step.tool_runs:
-                answer = (await model.ainvoke(step.final_context())).text
+                if step.rag_refusal():
+                    answer = RAG_REFUSAL
+                else:
+                    generator, context = step.generation(model)
+                    answer = (await generator.ainvoke(context)).text
                 if not answer:
                     raise ValueError("Empty model response")
                 await repository.append_message(step.conversation_id, "assistant", content=answer)
@@ -139,11 +169,19 @@ async def stream_agent_turn(
                 continue
             if step.tool_runs:
                 chunks: list[str] = []
-                async with aclosing(model.astream(step.final_context())) as stream:
-                    async for chunk in stream:
-                        if chunk.text:
-                            chunks.append(chunk.text)
-                            yield {"type": "delta", "text": chunk.text}
+                citations = [item for run in step.tool_runs for item in run.citations]
+                if citations:
+                    yield {"type": "citations", "items": citations}
+                if step.rag_refusal():
+                    chunks.append(RAG_REFUSAL)
+                    yield {"type": "delta", "text": RAG_REFUSAL}
+                else:
+                    generator, context = step.generation(model)
+                    async with aclosing(generator.astream(context)) as stream:
+                        async for chunk in stream:
+                            if chunk.text:
+                                chunks.append(chunk.text)
+                                yield {"type": "delta", "text": chunk.text}
                 if not chunks:
                     raise ValueError("Empty model response")
                 await repository.append_message(step.conversation_id, "assistant", content="".join(chunks))

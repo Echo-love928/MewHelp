@@ -6,7 +6,7 @@ from app.db.schema import apply_sql_file
 from app.kb.dualwrite import mutation_lock
 from app.kb.sources import ROOT_DIR
 
-_SQL = {"schema": "ch03-ddl.sql", "seed": "ch03-seed.sql"}
+_SQL = {"schema": "ch03-ddl.sql", "seed": "ch03-seed.sql", "rag": "ch04-ddl.sql"}
 
 
 async def main(action: str) -> None:

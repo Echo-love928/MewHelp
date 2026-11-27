@@ -20,8 +20,17 @@ class Settings(BaseSettings):
     embed_api_key: SecretStr | None = None
     siliconflow_api_key: SecretStr | None = None
     embed_model: str = "BAAI/bge-m3"
-    milvus_uri: str = Field(default="data/milvus_knowledge.db", validation_alias="KB_MILVUS_URI")
-    retrieval_top_k: int = Field(default=3, ge=1, le=30)
+    rerank_base_url: str = "https://api.siliconflow.cn/v1"
+    rerank_api_key: SecretStr | None = None
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_min_score: float = Field(default=0.3, ge=0, le=1)
+    rag_chat_base_url: str = "https://api.siliconflow.cn/v1"
+    rag_chat_api_key: SecretStr | None = None
+    rag_chat_model: str = "zai-org/GLM-5.2"
+    milvus_uri: str = Field(default="http://localhost:19530", validation_alias="KB_MILVUS_URI")
+    milvus_collection: str = Field(default="knowledge", validation_alias="KB_MILVUS_COLLECTION")
+    retrieval_candidates: int = Field(default=50, ge=10, le=1000)
+    retrieval_top_k: int = Field(default=10, ge=1, le=30)
     retrieval_min_score: float = Field(default=0.4, ge=-1, le=1)
 
 

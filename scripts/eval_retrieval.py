@@ -12,7 +12,7 @@ async def main() -> int:
     passed = 0
     shipping_passed = False
     for sample in samples:
-        hits = await search_knowledge(sample["query"])
+        hits = await search_knowledge(sample["query"], strategy="vector")
         top = hits[0] if hits else None
         ok = bool(top) and sample["expect_answer_contains"] in top["answer"]
         passed += ok

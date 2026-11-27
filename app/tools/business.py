@@ -5,6 +5,7 @@ from langchain_core.tools import InjectedToolArg, tool
 from pydantic import StringConstraints
 
 from app.core import retrieval
+from app.core.rag import assess_evidence, citations_for, format_evidence
 from app.db import repository
 
 OrderId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
@@ -52,12 +53,16 @@ async def query_logistics(order_id: OrderId) -> dict:
 
 
 @tool
-async def query_faq(keyword: Keyword) -> dict:
-    """查常见政策、规则和流程。keyword 填用户原话中的简短关键词，例如「退货政策」。"""
-    rows = await retrieval.search_knowledge(keyword)
-    if not rows:
-        return {"hits": [], "message": f"未找到与「{keyword}」相关的常见问题"}
-    return {"hits": [{"question": row["question"], "answer": row["answer"]} for row in rows]}
+async def query_faq(keyword: Keyword, category: Keyword | None = None) -> dict:
+    """查平台政策、公开型号规格和操作流程。keyword 保留用户原话的型号、条件和全部子问题。category 仅在已知知识库精确分类值时提供。"""
+    rows = await retrieval.search_knowledge(keyword, category=category)
+    source, reason = await assess_evidence(keyword, rows)
+    if source:
+        return {"sufficient": False, "source": source, "reason": reason, "citations": [],
+                "message": "证据不足，请明确说明无法确认"}
+    citations = citations_for(rows)
+    return {"sufficient": True, "citations": citations, "evidence": format_evidence(citations),
+            "message": "证据充足，请据编号证据回答"}
 
 
 @tool

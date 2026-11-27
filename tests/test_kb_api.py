@@ -9,7 +9,6 @@ from app.core import jobs, retrieval
 from app.db import repository
 from app.kb import dualwrite, milvus_client
 from app.main import app
-from app.tools.business import query_faq
 
 
 @pytest.fixture
@@ -76,13 +75,13 @@ async def test_admin_and_kb_overview_work_with_offline_dependencies(client, monk
 
     overview = (await client.get("/api/kb/overview")).json()
     assert overview["inventory"]["consistent"] is None
-    assert len(overview["sources"]) == 3
+    assert len(overview["sources"]) == 4
     assert len(overview["jobs"]) == 6
     cards = (await client.get("/api/admin/overview")).json()["modules"]
-    assert set(cards) == {"kb", "review", "topics", "acceptance"}
+    assert set(cards) == {"kb", "review", "topics", "acceptance", "rag-eval"}
     assert cards["kb"]["state"] == "unavailable"
     assert "MySQL 和 Milvus" in cards["kb"]["summary"]
-    for route in ("/admin", "/kb"):
+    for route in ("/admin", "/kb", "/rag-eval"):
         page = await client.get(route)
         assert page.status_code == 200
         assert "/static/admin.js" in page.text
@@ -111,26 +110,22 @@ async def test_jobs_reject_unknown_name_cross_origin_and_duplicate_run(client, m
 
 def test_makefile_covers_job_whitelist():
     targets = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8").splitlines()
-    assert all(f"{job.argv[1]}:" in targets for job in jobs.JOBS.values())
+    assert all(f"{name}:" in targets for name in jobs.JOBS)
 
 
-async def test_dense_search_threshold_and_faq_shape(client, monkeypatch):
+async def test_dense_search_threshold(client, monkeypatch):
     async def fake_embed(question):
         assert question == "邮费是多少"
         return [1.0] * 1024
 
     monkeypatch.setattr(retrieval, "embed_query", fake_embed)
     monkeypatch.setattr(settings, "retrieval_min_score", 0.4)
-    monkeypatch.setattr(milvus_client, "search", lambda _vector, _limit: [
+    monkeypatch.setattr(milvus_client, "dense_search", lambda *_args: [
         {"id": 10, "score": 0.82, "question": "运费怎么算", "answer": "满 99 元包邮"},
         {"id": 11, "score": 0.39, "question": "怎样换货", "answer": "七天内申请"},
     ])
     response = await client.post("/api/kb/search", json={"query": "邮费是多少", "top_k": 2})
     assert [hit["id"] for hit in response.json()["hits"]] == [10]
-    assert await query_faq.ainvoke({"keyword": "邮费是多少"}) == {
-        "hits": [{"question": "运费怎么算", "answer": "满 99 元包邮"}],
-    }
     monkeypatch.setattr(settings, "retrieval_min_score", 0.9)
-    assert await query_faq.ainvoke({"keyword": "邮费是多少"}) == {
-        "hits": [], "message": "未找到与「邮费是多少」相关的常见问题",
-    }
+    response = await client.post("/api/kb/search", json={"query": "邮费是多少"})
+    assert response.json()["hits"] == []

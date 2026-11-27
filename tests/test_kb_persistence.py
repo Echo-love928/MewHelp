@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from uuid import uuid4
 
 import pytest
 
@@ -10,14 +11,20 @@ from app.db import repository
 from app.kb import dualwrite, milvus_client
 from app.kb.documents import build_chunks
 
-pytestmark = pytest.mark.mysql
+pytestmark = [pytest.mark.mysql, pytest.mark.milvus]
+
+
+@pytest.fixture
+def collection(monkeypatch):
+    name = f"test_kb_{uuid4().hex}"
+    monkeypatch.setattr(settings, "milvus_collection", name)
+    yield name
+    milvus_client.drop(name)
 
 
 async def test_vectorization_resumes_after_upsert_before_mysql_commit(
-    db_session_factory, monkeypatch, tmp_path,
+    db_session_factory, monkeypatch, collection,
 ):
-    monkeypatch.setattr(settings, "milvus_uri", str(tmp_path / "knowledge.db"))
-
     async def embed(texts):
         assert all(" / " not in text and "pending" not in text for text in texts)
         return [[1.0] + [0.0] * 1023 for _ in texts]
@@ -55,12 +62,12 @@ async def test_vectorization_resumes_after_upsert_before_mysql_commit(
         return [1.0] + [0.0] * 1023
 
     monkeypatch.setattr(retrieval, "embed_query", embed_query)
-    hits = await retrieval.search_knowledge("邮费是多少")
+    hits = await retrieval.search_knowledge("邮费是多少", strategy="vector")
     assert {hit["question"] for hit in hits} == {"运费怎么算", "发货时间"}
 
     child = subprocess.run(
         [sys.executable, "-c", "from app.kb.milvus_client import count; print(count())"],
-        env={**os.environ, "KB_MILVUS_URI": settings.milvus_uri},
+        env={**os.environ, "KB_MILVUS_URI": settings.milvus_uri, "KB_MILVUS_COLLECTION": collection},
         capture_output=True, text=True, timeout=15, check=True,
     )
     assert child.stdout.strip() == "2"

@@ -7,3 +7,5 @@ __pycache__/
 data/*.db*
 data/.knowledge-write.lock
 log/acceptance/
+data/ch04/reports/.*.lock
+data/ch04/reports/**/.retrieval_checkpoint.json

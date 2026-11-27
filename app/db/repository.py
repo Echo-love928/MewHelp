@@ -2,9 +2,82 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import String, case, cast, delete, func, select, update
+from sqlalchemy.dialects.mysql import insert
 
 from app.db import base
-from app.db.models import Conversation, Faq, KnowledgeChunk, Message, QaExtractionStaging, Ticket
+from app.db.models import (
+    FAITH_STATUSES, Conversation, FaithCase, Faq, KnowledgeChunk, LowConfidenceQuestion, Message,
+    QaExtractionStaging, Ticket,
+)
+
+
+async def insert_low_confidence(conversation_id: int | None, raw_question: str,
+                                source: str, reason: str | None) -> int:
+    async with base.async_session.begin() as session:
+        row = LowConfidenceQuestion(conversation_id=conversation_id, raw_question=raw_question,
+                                    source=source, reason=reason)
+        session.add(row)
+    return row.id
+
+
+async def upsert_faith_case(*, eval_id: str, bucket: str, query: str, strategy: str, answer: str,
+                            reason: str, citations: list[dict], judge_model: str) -> bool:
+    values = dict(bucket=bucket, query=query, strategy=strategy, answer=answer,
+                  reason=reason, citations=citations, judge_model=judge_model)
+    async with base.async_session.begin() as session:
+        # The initial no-op on conflict serializes writers to the same eval ID.
+        statement = insert(FaithCase).values(eval_id=eval_id, seen_count=0, **values)
+        await session.execute(statement.on_duplicate_key_update(eval_id=FaithCase.eval_id))
+        row = await session.scalar(select(FaithCase).where(FaithCase.eval_id == eval_id).with_for_update())
+        recurrence = row.status != FAITH_STATUSES[0]
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.status = FAITH_STATUSES[0]
+        row.resolution = None
+        row.seen_count += 1
+        row.last_seen_at = func.now()
+    return recurrence
+
+
+async def list_faith_cases(status: str | None, page: int, size: int) -> tuple[list[FaithCase], dict[str, int]]:
+    counts = dict.fromkeys(FAITH_STATUSES, 0)
+    stmt = select(FaithCase)
+    if status:
+        stmt = stmt.where(FaithCase.status == status)
+    stmt = stmt.order_by(FaithCase.status, FaithCase.last_seen_at.desc(), FaithCase.id.desc())
+    async with base.async_session() as session:
+        count_rows = await session.execute(select(FaithCase.status, func.count()).group_by(FaithCase.status))
+        counts.update({state: count for state, count in count_rows})
+        rows = list(await session.scalars(stmt.offset((page - 1) * size).limit(size)))
+    return rows, counts
+
+
+async def set_faith_case_status(case_id: int, status: str, resolution: str | None) -> bool:
+    resolution = (resolution or "").strip()
+    if status not in FAITH_STATUSES or (status != FAITH_STATUSES[0] and not resolution):
+        raise ValueError("处置时请填写说明")
+    async with base.async_session.begin() as session:
+        row = await session.get(FaithCase, case_id, with_for_update=True)
+        if not row:
+            return False
+        row.status = status
+        row.resolution = resolution if status != FAITH_STATUSES[0] else None
+        row.resolved_at = func.now() if row.resolution else None
+    return True
+
+
+async def faith_case_status_map(ids: set[str]) -> dict[str, str]:
+    if not ids:
+        return {}
+    async with base.async_session() as session:
+        rows = await session.execute(select(FaithCase.eval_id, FaithCase.status).where(FaithCase.eval_id.in_(ids)))
+        return {eval_id: status for eval_id, status in rows}
+
+
+async def resolved_faith_cases() -> list[FaithCase]:
+    stmt = select(FaithCase).where(FaithCase.status != FAITH_STATUSES[0], FaithCase.citations.is_not(None))
+    async with base.async_session() as session:
+        return list(await session.scalars(stmt.order_by(FaithCase.eval_id)))
 
 
 async def create_conversation(user_id: str) -> int:

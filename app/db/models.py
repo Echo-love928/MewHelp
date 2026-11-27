@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Enum, FetchedValue, ForeignKey, JSON, String, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum, FetchedValue, ForeignKey, Integer, JSON, String, Text, func
 from sqlalchemy.dialects.mysql import BIGINT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -96,3 +96,36 @@ class QaExtractionStaging(Base):
     answer: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Enum("extracted", "kept", "discarded"), server_default="extracted")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+FAITH_STATUSES = ("未解决", "已解决", "无需解决")
+
+
+class LowConfidenceQuestion(Base):
+    __tablename__ = "low_confidence_questions"
+
+    id: Mapped[int] = mapped_column(BIGINT(unsigned=True), primary_key=True, autoincrement=True)
+    conversation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("conversations.id"))
+    raw_question: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Enum("retrieval_low_conf", "self_check", "user_feedback"))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class FaithCase(Base):
+    __tablename__ = "faith_cases"
+
+    id: Mapped[int] = mapped_column(BIGINT(unsigned=True), primary_key=True, autoincrement=True)
+    eval_id: Mapped[str] = mapped_column(String(16), unique=True)
+    bucket: Mapped[str] = mapped_column(String(24))
+    query: Mapped[str] = mapped_column(String(512))
+    strategy: Mapped[str] = mapped_column(String(24), server_default="hybrid_rerank")
+    answer: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
+    judge_model: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(Enum(*FAITH_STATUSES), server_default="未解决")
+    seen_count: Mapped[int] = mapped_column(Integer, server_default="1")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    resolution: Mapped[str | None] = mapped_column(String(300))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)

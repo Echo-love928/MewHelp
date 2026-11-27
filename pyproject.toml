@@ -7,10 +7,10 @@ dependencies = [
     "asyncmy>=0.2.9",
     "fastapi>=0.115,<1",
     "filelock>=3,<4",
+    "httpx>=0.28,<1",
     "langchain>=1,<2",
     "langchain-openai>=1,<2",
     "langchain-text-splitters>=1,<2",
-    "milvus-lite==3.2.2",
     "openai>=2,<4",
     "pydantic-settings>=2,<3",
     "pymilvus==3.0.3",
@@ -20,7 +20,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28,<1",
     "pytest>=8,<10",
     "pytest-asyncio>=1,<2",
 ]
@@ -30,4 +29,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
-markers = ["mysql: integration tests requiring Docker MySQL"]
+markers = ["mysql: integration tests requiring Docker MySQL", "milvus: integration tests requiring Milvus Standalone"]

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from app.kb import chunking
 
-CONTENT_TYPES = ("policy", "manual", "faq", "mined")
+CONTENT_TYPES = ("policy", "manual", "faq", "spec", "mined")
 _KEY_TERMS = ("退款", "退货", "时效", "运费", "邮费", "费用", "保修", "赔偿", "期限", "包邮")
 _KEY_MARK = "[关键]"
 

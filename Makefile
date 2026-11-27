@@ -1,5 +1,6 @@
 .PHONY: dev test eval seed eval-agent
 .PHONY: kb-init kb-preview kb-build kb-vectorize seed-conv kb-mine kb-reset smoke-embed eval-retrieval eval-mining
+.PHONY: milvus-up milvus-down smoke-rag rag-init eval-rag eval-check judge-check
 
 dev:
 	bash scripts/dev.sh
@@ -45,3 +46,25 @@ eval-retrieval:
 
 eval-mining:
 	uv run --locked python -X utf8 -m scripts.eval_mining
+
+milvus-up:
+	docker compose up -d --wait etcd minio milvus-standalone
+
+milvus-down:
+	docker compose stop milvus-standalone minio etcd
+
+smoke-rag:
+	uv run --locked python -X utf8 -m scripts.smoke_milvus_bm25
+	uv run --locked python -X utf8 -m scripts.smoke_rerank
+
+rag-init:
+	uv run --locked python -X utf8 -m scripts.kb_sql rag
+
+eval-rag:
+	uv run --locked python -X utf8 -m scripts.eval_ch04
+
+eval-check:
+	uv run --locked python -X utf8 -m scripts.validate_eval_ch04
+
+judge-check:
+	uv run --locked python -X utf8 -m scripts.judge_check

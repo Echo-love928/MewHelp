@@ -69,6 +69,8 @@ async def chat(
                         yield _frame({"delta": event["text"]})
                     elif kind == "tool":
                         yield _frame({"event": "tool", "name": event["name"]})
+                    elif kind == "citations":
+                        yield _frame({"event": "citations", "items": event["items"]})
                     else:
                         yield _frame({"event": "done", "conversation_id": event["conversation_id"]})
         except agent.ConversationNotFound:

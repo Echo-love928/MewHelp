@@ -5,6 +5,7 @@ const transcript = document.querySelector("#transcript");
 const messages = document.querySelector("#messages");
 const shortcuts = document.querySelector("#shortcuts");
 const announcement = document.querySelector("#announcement");
+const citationDialog = document.querySelector("#citation-dialog");
 
 const segmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" })
@@ -62,6 +63,71 @@ function followLatest(update) {
   update();
   if (nearBottom) transcript.scrollTop = transcript.scrollHeight;
 }
+
+function addCitations(bubble, items) {
+  const citations = new Map(items.map((item) => [Number(item.n), item]));
+  if (!citations.size) return;
+  const walker = document.createTreeWalker(bubble.querySelector(".reply-text"), NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (node.parentElement.closest("a, code, pre")) continue;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    for (const match of node.textContent.matchAll(/\[(\d+)\]/g)) {
+      const item = citations.get(Number(match[1]));
+      if (!item) continue;
+      const marker = document.createElement("sup");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "citation-marker";
+      button.textContent = match[0];
+      button.setAttribute("aria-label", `查看来源 ${item.n}`);
+      button.addEventListener("click", () => {
+        citationDialog.querySelector("h2").textContent = item.section_path || item.question || "引用来源";
+        citationDialog.querySelector(".citation-question").textContent = item.question;
+        citationDialog.querySelector(".citation-text").textContent = item.answer;
+        citationDialog.showModal();
+      });
+      marker.append(button);
+      fragment.append(node.textContent.slice(cursor, match.index), marker);
+      cursor = match.index + match[0].length;
+    }
+    if (cursor) {
+      fragment.append(node.textContent.slice(cursor));
+      node.replaceWith(fragment);
+    }
+  }
+}
+
+function addFeedback(bubble) {
+  const bar = document.createElement("div");
+  bar.className = "reply-feedback";
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "回答满意度");
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  const buttons = [["👍", "有帮助"], ["👎", "没有帮助"]].map(([icon, label]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = icon;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", () => {
+      button.setAttribute("aria-pressed", "true");
+      for (const item of buttons) item.disabled = true;
+      status.textContent = "已反馈";
+    });
+    return button;
+  });
+  bar.append(...buttons, status);
+  bubble.after(bar);
+}
+
+citationDialog.addEventListener("click", (event) => {
+  if (event.target === citationDialog) citationDialog.close();
+});
 
 function createTypewriter(bubble, signal) {
   const tools = document.createElement("div");
@@ -218,6 +284,7 @@ async function submitMessage(event) {
   announcement.textContent = "小喵正在回复。";
 
   const typewriter = createTypewriter(bubble, turn.signal);
+  let citations = [];
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
@@ -229,6 +296,7 @@ async function submitMessage(event) {
       if (activeTurn !== turn || !event) return;
       if (typeof event.delta === "string" && event.delta) typewriter.push(event.delta);
       if (event.event === "tool" && typeof event.name === "string") typewriter.addTool(event.name);
+      if (event.event === "citations" && Array.isArray(event.items)) citations = event.items;
       if (event.event === "done" && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
         conversationId = event.conversation_id;
         localStorage.setItem(conversationKey, String(conversationId));
@@ -237,6 +305,10 @@ async function submitMessage(event) {
     await typewriter.finish();
     if (activeTurn === turn) {
       delete bubble.dataset.state;
+      if (typewriter.text.trim()) followLatest(() => {
+        addCitations(bubble, citations);
+        addFeedback(bubble);
+      });
       announcement.textContent = `小喵：${typewriter.text}`;
     }
   } catch (error) {

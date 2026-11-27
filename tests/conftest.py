@@ -71,7 +71,7 @@ async def test_engine():
     try:
         sql_dir = Path(__file__).resolve().parents[1] / "sql"
         async with engine.begin() as connection:
-            for filename in ("ch02-ddl.sql", "ch03-ddl.sql"):
+            for filename in ("ch02-ddl.sql", "ch03-ddl.sql", "ch04-ddl.sql"):
                 await apply_sql_file(connection, sql_dir / filename)
         yield engine
     finally:
