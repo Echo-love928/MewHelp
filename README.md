@@ -1,6 +1,6 @@
-# MewHelp Ch01 纯对话客服
+# MewHelp 电商客服
 
-Python 3.12、FastAPI 和 LangChain。服务通过 OpenAI Chat Completions 协议直连上游，提供流式客服对话和结构化售后提取。
+Python 3.12、FastAPI、LangChain 和 MySQL。客服通过 Function Calling 查询订单、商品、物流和政策，或登记人工工单。订单、商品和物流工具使用可复现的模拟数据。FAQ、工单和会话消息保存到 MySQL。
 
 ## 配置与启动
 
@@ -9,28 +9,35 @@ Python 3.12、FastAPI 和 LangChain。服务通过 OpenAI Chat Completions 协�
 | 配置 | 填写内容 |
 | --- | --- |
 | `CHAT_BASE_URL` | 上游的 OpenAI 兼容 API 地址，例如 `https://your-provider.example/v1`。填写 API 根路径即可。 |
-| `CHAT_MODEL` | 上游识别的真实模型 ID。 |
+| `CHAT_MODEL` | 上游识别的模型 ID。Ch02 设计指定 `glm-5.2`。 |
 | `CHAT_API_KEY` | 上游密钥，保存在已忽略的 `.env` 或环境变量中。 |
 | `TOKEN_BUDGET` | 对话历史和本轮消息的近似 token 预算，默认 `2000`。系统提示词始终保留。 |
+| `DATABASE_URL` | 应用库连接串，默认 `mysql+asyncmy://root:root@localhost:3306/mewhelp`。 |
+| `TEST_DATABASE_URL` | 集成测试库连接串，默认 `mysql+asyncmy://root:root@localhost:3306/mewhelp_test`。 |
 
-所选上游需要支持流式 Chat Completions 和 `response_format: json_schema`。同一组 `CHAT_*` 配置用于对话、提取和真实模型验收。
+所选上游需要支持 Chat Completions 工具调用、流式输出和售后提取使用的 `response_format: json_schema`。启动 Docker 后在项目根目录运行以下命令。
 
 ```sh
+docker compose up -d --wait
 uv sync --locked
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-也可以用 `make dev` 或 `bash scripts/dev.sh` 启动。
+MySQL 首次创建数据卷时会运行 `sql/ch02-ddl.sql` 和 `sql/ch02-seed.sql`。`make seed` 可以重复应用 FAQ 种子数据。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 启动应用。
 
 ## 聊天页面
 
-服务启动后，在浏览器打开 [客服聊天页](http://127.0.0.1:8000/)。输入问题并发送，回复会随 SSE 流逐字显示。直接追问可沿用同一会话，点击「新对话」可清空页面并开始独立会话。`Enter` 发送，`Shift + Enter` 换行。
+服务启动后，在浏览器打开客服聊天页。工具调用会在气泡里显示徽章，查询期间显示等待动画，有工具时最终回复逐段显示。直答以一帧返回。浏览器保存会话 ID，刷新后可继续追问，点击「新对话」开始独立会话。`Enter` 发送，`Shift + Enter` 换行。 [打开客服聊天页](http://127.0.0.1:8000/)
 
 [接口文档](http://127.0.0.1:8000/docs)也可在同一服务中查看。
 
 ## 接口
 
-`POST /api/chat` 接收 `session_id` 和 `message`。同一 `session_id` 可用于多轮对话，会话记录在进程重启后清空。每次请求保留本轮消息，并按预算从最近的完整轮次开始保留历史。本轮消息单独超出预算时返回 HTTP 422。流式响应使用 `data: {"delta": "…"}`，成功以 `data: [DONE]` 结束，上游失败以 `event: error` 结束。
+`POST /api/chat` 接收 `user_id`、`message` 和可选的 `conversation_id`。省略会话 ID 会创建新会话。续接时发送同一 `user_id` 和上次返回的会话 ID。本轮消息单独超出 token 预算时返回 HTTP 422。
+
+流式响应依次发送工具事件 `{"event":"tool","name":"query_logistics"}`、回答 `{"delta":"…"}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
+
+`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls` 和 `tool_results`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
 
 `POST /api/extract` 接收 `text`，返回 `order_id`、`request_type` 和 `expected_solution`。订单号缺失时返回 `null`。诉求类型为退款、换货、维修、投诉或其他。上游失败或输出无法解析时返回 HTTP 502。
 
@@ -38,7 +45,9 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ```sh
 curl -sN http://127.0.0.1:8000/api/chat -H 'Content-Type: application/json' \
-  -d '{"session_id":"s1","message":"你们卖猫粮吗？"}'
+  -d '{"user_id":"u1","message":"订单 1001 的物流到哪了"}'
+curl -fsS http://127.0.0.1:8000/api/agent -H 'Content-Type: application/json' \
+  -d '{"user_id":"u1","message":"退货政策是什么"}'
 curl -fsS http://127.0.0.1:8000/api/extract -H 'Content-Type: application/json' \
   -d '{"text":"订单 MH20260701123 的猫爬架散架了，我要退款"}'
 ```
@@ -46,12 +55,21 @@ curl -fsS http://127.0.0.1:8000/api/extract -H 'Content-Type: application/json' 
 ## 测试与验收
 
 ```sh
-# 离线测试，也可用 make test
+# 单测与 MySQL 集成测试，也可用 make test
 uv run --locked pytest -v
 
+# 没有运行 MySQL 时，仅执行离线测试
+uv run --locked pytest -m 'not mysql'
+
 # 配置真实上游并启动服务后，从另一个终端运行
+uv run --locked python -X utf8 scripts/smoke_toolcall.py
+uv run --locked python -X utf8 scripts/eval_agent.py
 uv run --locked python -X utf8 scripts/eval_extract.py
 uv run --locked python -X utf8 scripts/demo_chat.py
 ```
 
-也可以用 `make eval` 运行提取评估，用 `bash scripts/demo_chat.sh` 运行两轮演示。提取评估期望 5/5 通过，并打印 `expected_solution` 供人工核对。两轮演示实时打印 SSE，检查第二轮能复述首轮提供的姓名和商品。两个脚本在检查失败时都会返回非零退出码。
+`make eval-agent` 运行工具选择评估，`bash scripts/demo_agent.sh` 显示三条验收问题的 JSON 轨迹。也可以在聊天页逐条验收。
+
+1. 「订单 1001 的物流到哪了」显示 `query_logistics` 徽章并根据工具结果作答。
+2. 「退货政策是什么」显示 `query_faq` 徽章，列出退货期限、商品要求和具体规则，并给出温馨提示。
+3. 「邮费是多少」触发 `query_faq`。字面匹配查不到「运费怎么算」时，回复说明暂缺具体邮费标准，给出一般参考区间，并以下单页显示的金额为准。

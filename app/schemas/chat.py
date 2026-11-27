@@ -1,6 +1,9 @@
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class ChatRequest(BaseModel):
-    session_id: str = Field(min_length=1, description="会话 ID，同一会话多轮复用")
-    message: str = Field(min_length=1, description="用户本轮消息")
+    user_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    conversation_id: int | None = Field(default=None, strict=True, gt=0, le=2**63 - 1)

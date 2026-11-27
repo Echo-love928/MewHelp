@@ -7,10 +7,15 @@ from uuid import uuid4
 import httpx
 
 
-def stream_turn(client: httpx.Client, session_id: str, message: str) -> str:
+def stream_turn(
+    client: httpx.Client, user_id: str, message: str, conversation_id: int | None = None
+) -> tuple[str, int]:
     print(f"\n用户：{message}", flush=True)
     deltas: list[str] = []
-    with client.stream("POST", "/api/chat", json={"session_id": session_id, "message": message}) as response:
+    done_id = None
+    with client.stream("POST", "/api/chat", json={
+        "user_id": user_id, "message": message, "conversation_id": conversation_id,
+    }) as response:
         response.raise_for_status()
         if not response.headers.get("content-type", "").startswith("text/event-stream"):
             raise ValueError("响应缺少 SSE Content-Type")
@@ -22,11 +27,15 @@ def stream_turn(client: httpx.Client, session_id: str, message: str) -> str:
             if line == "event: error":
                 raise ValueError("服务端返回 SSE 错误事件")
             if line == "data: [DONE]":
-                if len(deltas) < 2:
-                    raise ValueError("该轮回复少于两个流式片段")
-                return "".join(deltas)
+                if not deltas or done_id is None:
+                    raise ValueError("SSE 回复缺少正文或会话 ID")
+                return "".join(deltas), done_id
             if line.startswith("data: "):
-                deltas.append(json.loads(line.removeprefix("data: "))["delta"])
+                payload = json.loads(line.removeprefix("data: "))
+                if "delta" in payload:
+                    deltas.append(payload["delta"])
+                if payload.get("event") == "done":
+                    done_id = payload["conversation_id"]
 
     raise ValueError("SSE 流提前结束，未收到 [DONE]")
 
@@ -35,12 +44,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
-    session_id = f"demo-{uuid4()}"
+    user_id = f"demo-{uuid4()}"
 
     try:
         with httpx.Client(base_url=args.base_url, timeout=90, trust_env=False) as client:
-            stream_turn(client, session_id, "我叫王小明，昨天买了你们的智能猫砂盆。")
-            reply = stream_turn(client, session_id, "还记得我叫什么、买了什么吗？")
+            _, cid = stream_turn(client, user_id, "我叫王小明，昨天买了你们的智能猫砂盆。")
+            reply, continued_id = stream_turn(client, user_id, "还记得我叫什么、买了什么吗？", cid)
+        if continued_id != cid:
+            raise ValueError("第二轮未使用第一轮的会话 ID")
         if "王小明" not in reply or "智能猫砂盆" not in reply:
             raise ValueError("第二轮回复没有复述首轮的姓名和商品")
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

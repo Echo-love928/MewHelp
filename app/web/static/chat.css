@@ -196,7 +196,78 @@ button:disabled { cursor: default; }
 .bubble[data-state="error"] { background: #ffeddf; }
 .message-error { margin: 9px 0 0; font-size: .875rem; }
 
-.bubble[data-state="streaming"]::after {
+.reply-text { min-width: 0; white-space: normal; }
+.reply-text > * { margin: .65em 0; }
+.reply-text > :first-child { margin-top: 0; }
+.reply-text > :last-child { margin-bottom: 0; }
+.reply-text :is(h1, h2, h3, h4, h5, h6) { font-size: 1.05em; line-height: 1.4; }
+.reply-text :is(ol, ul) { padding-inline-start: 1.5em; }
+.reply-text blockquote { padding-inline-start: .75em; border-inline-start: 3px solid #bc8561; }
+.reply-text hr { border: 0; border-top: 1px solid #bc8561; }
+.reply-text a { color: #285487; }
+.reply-text code { padding: .1em .25em; background: #f6e7d8; }
+.reply-text pre { padding: .6em .75em; white-space: pre; background: #f6e7d8; }
+.reply-text pre code { padding: 0; }
+.reply-text :is(pre, .reply-table) { max-width: 100%; overflow-x: auto; }
+.reply-text table { border-collapse: collapse; font-size: .9em; }
+.reply-text :is(td, th) { padding: .25em .55em; border: 1px solid #bc8561; text-align: start; }
+
+.reply-label, .reply-delivery {
+  display: flex;
+  align-items: baseline;
+  gap: .4em;
+}
+
+.reply-label { color: var(--focus); }
+.reply-text > .reply-label { margin-top: .8em; margin-bottom: .2em; }
+.reply-text > .reply-label + :is(p, ol, ul):not(.reply-label) { margin-top: .2em; }
+.reply-icon { flex: 0 0 1.25em; width: 1.25em; line-height: 1; text-align: center; }
+.reply-delivery { display: inline-flex; white-space: nowrap; }
+
+.reply-table--shipping table {
+  border: 1px solid #bc8561;
+  border-radius: 6px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.reply-table--shipping th { background: var(--canvas); }
+.reply-table--shipping :is(td, th) { padding: .35em .65em; border: 0; border-bottom: 1px solid #d9b79d; }
+.reply-table--shipping tr > :first-child { border-inline-end: 1px solid #d9b79d; }
+.reply-table--shipping tbody tr:last-child td { border-bottom: 0; }
+
+.tool-trace:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+  white-space: normal;
+}
+
+.tool-badge {
+  padding: 1px 8px;
+  border: 1px dashed #918476;
+  border-radius: 1em;
+  background: #f5eee6;
+  color: var(--muted);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+.typing-dots { display: inline-flex; align-items: center; gap: 5px; height: 1em; margin: 0; }
+.typing-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: cursor-blink 1s infinite;
+}
+.typing-dots span:nth-child(2) { animation-delay: .15s; }
+.typing-dots span:nth-child(3) { animation-delay: .3s; }
+
+.bubble[data-state="streaming"] .reply-text > p:last-child::after {
   display: inline-block;
   width: 2px;
   height: .9em;

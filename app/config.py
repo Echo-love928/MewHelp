@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     chat_base_url: str = Field(min_length=1)
     chat_api_key: SecretStr = Field(min_length=1)
     token_budget: int = Field(default=2000, gt=0)
+    database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp"
+    test_database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp_test"
 
 
 settings = Settings()

@@ -7,18 +7,18 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Receive, Scope, Send
 
 from app.config import settings
+from app.core import agent
 from app.core.llm import get_chat_model
-from app.core.memory import SessionStore, trim_history
-from app.core.prompts import CUSTOMER_SERVICE_PROMPT
+from app.core.memory import trim_history
 from app.schemas.chat import ChatRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-store = SessionStore()
 
 
 class EventStreamResponse(StreamingResponse):
@@ -39,37 +39,48 @@ class EventStreamResponse(StreamingResponse):
 
 
 def get_model() -> BaseChatModel:
-    return get_chat_model(streaming=True)
+    return get_chat_model()
+
+
+def validate_token_budget(message: str) -> None:
+    if not trim_history([HumanMessage(message)], max_tokens=settings.token_budget):
+        raise HTTPException(status_code=422, detail="本轮消息超过 token 预算，请缩短后重试")
+
+
+def _frame(data: dict, event: str | None = None) -> str:
+    prefix = f"event: {event}\n" if event else ""
+    return f"{prefix}data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 @router.post("/api/chat", response_class=EventStreamResponse)
 async def chat(
     req: ChatRequest, model: Annotated[BaseChatModel, Depends(get_model)]
 ) -> EventStreamResponse:
-    user_message = HumanMessage(req.message)
-    budget = settings.token_budget
-    if not trim_history([user_message], max_tokens=budget):
-        raise HTTPException(status_code=422, detail="本轮消息超过 token 预算，请缩短后重试")
+    validate_token_budget(req.message)
 
     async def event_stream() -> AsyncGenerator[str, None]:
-        chunks: list[str] = []
         try:
-            async with store.turn_lock(req.session_id):
-                history = [*store.get(req.session_id), user_message]
-                history = trim_history(history, max_tokens=budget)
-                messages = CUSTOMER_SERVICE_PROMPT.format_messages(history=history)
-                async with aclosing(model.astream(messages)) as model_stream:
-                    async for chunk in model_stream:
-                        text = chunk.text
-                        if text:
-                            chunks.append(text)
-                            yield f"data: {json.dumps({'delta': text}, ensure_ascii=False)}\n\n"
-                if not chunks:
-                    raise ValueError("Empty model response")
-                store.append(req.session_id, user_message, AIMessage("".join(chunks)))
+            async with aclosing(agent.stream_agent_turn(
+                req.user_id, req.message, req.conversation_id, model
+            )) as events:
+                async for event in events:
+                    kind = event["type"]
+                    if kind == "delta":
+                        yield _frame({"delta": event["text"]})
+                    elif kind == "tool":
+                        yield _frame({"event": "tool", "name": event["name"]})
+                    else:
+                        yield _frame({"event": "done", "conversation_id": event["conversation_id"]})
+        except agent.ConversationNotFound:
+            yield _frame({"message": "会话不存在，请开始新对话"}, "error")
+            return
+        except SQLAlchemyError as exc:
+            logger.warning("数据库错误（%s）", type(exc).__name__)
+            yield _frame({"message": "数据库暂时不可用，请稍后重试"}, "error")
+            return
         except Exception as exc:
             logger.warning("上游流式对话失败（%s）", type(exc).__name__)
-            yield 'event: error\ndata: {"message": "上游模型暂时不可用，请稍后重试"}\n\n'
+            yield _frame({"message": "上游模型暂时不可用，请稍后重试"}, "error")
             return
 
         yield "data: [DONE]\n\n"

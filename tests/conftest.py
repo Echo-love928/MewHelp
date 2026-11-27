@@ -1,4 +1,9 @@
 import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
 
 # Supply isolated settings before importing the app in test modules.
 os.environ.update(
@@ -9,3 +14,82 @@ os.environ.update(
     LANGSMITH_TRACING="false",
     LANGCHAIN_TRACING_V2="false",
 )
+
+
+@pytest.fixture
+def fake_repository(monkeypatch):
+    from app.db import repository
+
+    conversations = {}
+    messages = {}
+
+    async def create_conversation(user_id):
+        cid = len(conversations) + 1
+        conversations[cid] = SimpleNamespace(user_id=user_id)
+        messages[cid] = []
+        return cid
+
+    async def get_conversation(cid):
+        return conversations.get(cid)
+
+    async def append_message(cid, role, content=None, tool_calls=None, tool_call_id=None):
+        messages[cid].append(SimpleNamespace(
+            role=role, content=content, tool_calls=tool_calls, tool_call_id=tool_call_id
+        ))
+        return len(messages[cid])
+
+    async def list_messages(cid):
+        return list(messages[cid])
+
+    monkeypatch.setattr(repository, "create_conversation", create_conversation)
+    monkeypatch.setattr(repository, "get_conversation", get_conversation)
+    monkeypatch.setattr(repository, "append_message", append_message)
+    monkeypatch.setattr(repository, "list_messages", list_messages)
+    return messages
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def test_engine():
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.config import settings
+
+    url = make_url(settings.test_database_url)
+    if url.database != "mewhelp_test":
+        raise ValueError("TEST_DATABASE_URL 必须指向 mewhelp_test")
+    admin = create_async_engine(url.set(database=""), isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as connection:
+            await connection.exec_driver_sql("CREATE DATABASE IF NOT EXISTS mewhelp_test CHARACTER SET utf8mb4")
+    finally:
+        await admin.dispose()
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        ddl = Path(__file__).resolve().parents[1] / "sql" / "ch02-ddl.sql"
+        async with engine.begin() as connection:
+            for statement in ddl.read_text(encoding="utf-8").split(";"):
+                if statement.strip():
+                    await connection.exec_driver_sql(statement)
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session_factory(test_engine, monkeypatch):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.db import base
+
+    async with test_engine.connect() as connection, connection.begin() as transaction:
+        factory = async_sessionmaker(
+            connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+        monkeypatch.setattr(base, "async_session", factory)
+        try:
+            yield factory
+        finally:
+            await transaction.rollback()

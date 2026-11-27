@@ -5,9 +5,9 @@ from app.schemas.chat import ChatRequest
 from app.schemas.extract import AfterSalesTicket, ExtractRequest, RequestType
 
 
-@pytest.mark.parametrize("field", ["session_id", "message"])
+@pytest.mark.parametrize("field", ["user_id", "message"])
 def test_chat_request_rejects_empty_fields(field):
-    payload = {"session_id": "s1", "message": "在吗"}
+    payload = {"user_id": "u1", "message": "在吗"}
     payload[field] = ""
     with pytest.raises(ValidationError):
         ChatRequest(**payload)

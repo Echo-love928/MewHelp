@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "Streaming e-commerce customer service and after-sales extraction"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "asyncmy>=0.2.9",
     "fastapi>=0.115,<1",
     "langchain>=1,<2",
     "langchain-openai>=1,<2",
     "pydantic-settings>=2,<3",
+    "sqlalchemy[asyncio]>=2.0.0,<2.1",
     "uvicorn[standard]>=0.34,<1",
 ]
 
@@ -23,3 +25,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["mysql: integration tests requiring Docker MySQL"]

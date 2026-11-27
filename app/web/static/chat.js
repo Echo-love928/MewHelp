@@ -10,10 +10,15 @@ const segmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" })
   : null;
 
-let sessionId = createSessionId();
+const userKey = "mewhelp.user_id";
+const conversationKey = "mewhelp.conversation_id";
+const userId = localStorage.getItem(userKey) || createUserId();
+localStorage.setItem(userKey, userId);
+const storedConversation = Number(localStorage.getItem(conversationKey));
+let conversationId = Number.isSafeInteger(storedConversation) && storedConversation > 0 ? storedConversation : null;
 let activeTurn = null;
 
-function createSessionId() {
+function createUserId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -43,7 +48,7 @@ function addMessage(role, text) {
   const sender = document.createElement("span");
   sender.className = "sr-only";
   sender.textContent = role === "assistant" ? "小喵" : "你";
-  const bubble = document.createElement("p");
+  const bubble = document.createElement(role === "assistant" ? "div" : "p");
   bubble.className = "bubble";
   bubble.textContent = text;
   content.append(sender, bubble);
@@ -59,8 +64,20 @@ function followLatest(update) {
 }
 
 function createTypewriter(bubble, signal) {
-  const text = document.createTextNode("");
+  const tools = document.createElement("div");
+  tools.className = "tool-trace";
+  const body = document.createElement("div");
+  body.className = "reply-text";
+  const dots = document.createElement("span");
+  dots.className = "typing-dots";
+  dots.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 3; i++) dots.append(document.createElement("span"));
+  body.append(dots);
+  bubble.append(tools, body);
+
   const queue = [];
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let raw = "";
   let frame = null;
   let finished = false;
   let resolveRendered;
@@ -69,11 +86,10 @@ function createTypewriter(bubble, signal) {
   function render() {
     frame = null;
     followLatest(() => {
-      if (bubble.dataset.state === "waiting") {
-        bubble.replaceChildren(text);
-        bubble.dataset.state = "streaming";
-      }
-      text.appendData(queue.shift());
+      bubble.dataset.state = "streaming";
+      const count = Math.max(1, Math.ceil(queue.length / 40));
+      raw += queue.splice(0, count).join("");
+      body.replaceChildren(renderMarkdown(raw));
     });
     if (queue.length) frame = requestAnimationFrame(render);
     else if (finished) resolveRendered();
@@ -85,8 +101,17 @@ function createTypewriter(bubble, signal) {
   }, { once: true });
 
   return {
+    addTool(name) {
+      const badge = document.createElement("span");
+      badge.className = "tool-badge";
+      badge.textContent = `🔧 调用了 ${name}`;
+      followLatest(() => tools.append(badge));
+      announcement.textContent = `小喵正在调用 ${name}。`;
+    },
     push(delta) {
-      if (segmenter) {
+      if (reduceMotion || !tools.childElementCount) {
+        queue.push(delta);
+      } else if (segmenter) {
         for (const { segment } of segmenter.segment(delta)) queue.push(segment);
       } else {
         for (const character of delta) queue.push(character);
@@ -98,10 +123,11 @@ function createTypewriter(bubble, signal) {
       if (frame === null) resolveRendered();
       return rendered;
     },
+    get text() { return raw; },
   };
 }
 
-async function readChatStream(response, onDelta) {
+async function readChatStream(response, onEvent) {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(typeof body?.detail === "string" ? body.detail : "发送失败，请稍后重试。");
@@ -133,7 +159,7 @@ async function readChatStream(response, onDelta) {
           if (eventType === "message" && payload === "[DONE]") return;
           const event = payload ? parseEvent(payload) : {};
           if (eventType === "error") throw new Error(event?.message || "回复失败，请稍后重试。");
-          if (eventType === "message" && typeof event?.delta === "string" && event.delta) onDelta(event.delta);
+          if (eventType === "message" && payload) onEvent(event);
           eventType = "message";
           data = [];
         } else if (!line.startsWith(":")) {
@@ -162,7 +188,7 @@ function parseEvent(data) {
 function showReplyError(bubble, message) {
   if (bubble.dataset.state === "waiting") {
     bubble.dataset.state = "error";
-    bubble.textContent = message;
+    bubble.querySelector(".reply-text").textContent = message;
   } else {
     delete bubble.dataset.state;
     const note = document.createElement("p");
@@ -186,7 +212,7 @@ async function submitMessage(event) {
   shortcuts.hidden = true;
   messages.hidden = false;
   addMessage("user", message);
-  const bubble = addMessage("assistant", "小喵正在回复…");
+  const bubble = addMessage("assistant", "");
   bubble.dataset.state = "waiting";
   transcript.scrollTop = transcript.scrollHeight;
   announcement.textContent = "小喵正在回复。";
@@ -196,14 +222,22 @@ async function submitMessage(event) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ session_id: sessionId, message }),
+      body: JSON.stringify({ user_id: userId, message, conversation_id: conversationId }),
       signal: turn.signal,
     });
-    await readChatStream(response, typewriter.push);
+    await readChatStream(response, (event) => {
+      if (activeTurn !== turn || !event) return;
+      if (typeof event.delta === "string" && event.delta) typewriter.push(event.delta);
+      if (event.event === "tool" && typeof event.name === "string") typewriter.addTool(event.name);
+      if (event.event === "done" && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
+        conversationId = event.conversation_id;
+        localStorage.setItem(conversationKey, String(conversationId));
+      }
+    });
     await typewriter.finish();
     if (activeTurn === turn) {
       delete bubble.dataset.state;
-      announcement.textContent = `小喵：${bubble.textContent}`;
+      announcement.textContent = `小喵：${typewriter.text}`;
     }
   } catch (error) {
     await typewriter.finish();
@@ -232,7 +266,8 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   const previousTurn = activeTurn;
   activeTurn = null;
   previousTurn?.abort();
-  sessionId = createSessionId();
+  conversationId = null;
+  localStorage.removeItem(conversationKey);
   messages.replaceChildren();
   messages.hidden = true;
   shortcuts.hidden = false;
