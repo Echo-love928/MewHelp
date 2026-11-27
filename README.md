@@ -1,6 +1,6 @@
 # MewHelp 电商客服
 
-Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。LangGraph 按意图在知识检索、业务 Agent、投诉和闲聊之间分流。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
+Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。LangGraph 先补全会话中的指代，再把八类意图分到政策和商品检索、业务 Agent、投诉、固定话术和退款流程五个出口。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
 
 ## 配置与启动
 
@@ -10,6 +10,7 @@ Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。La
 | --- | --- |
 | `CHAT_BASE_URL` | 上游的 OpenAI 兼容 API 地址，例如 `https://your-provider.example/v1`。填写 API 根路径即可。 |
 | `CHAT_MODEL` | 上游识别的模型 ID。Ch02 设计指定 `glm-5.2`。 |
+| `INTENT_MODEL` | 意图识别模型，留空时沿用 `CHAT_MODEL`。小模型和升级阈值的配置为后续成本模式预留。 |
 | `CHAT_API_KEY` | 上游密钥，保存在已忽略的 `.env` 或环境变量中。 |
 | `TOKEN_BUDGET` | 对话历史和本轮消息的近似 token 预算，默认 `2000`。系统提示词始终保留。 |
 | `MAX_AGENT_STEPS` | 单轮 ReAct 最多调用模型的次数，默认 `6`。 |
@@ -56,6 +57,8 @@ make judge-check
 
 投诉会显示「转人工」和「建工单」。转人工在浏览器里模拟。建工单时填写反馈类别和描述，提交后显示工单号。也可以直接继续对话。
 
+退款或售后咨询缺订单号时，聊天会显示订单卡片。点选后在同一轮继续查订单和政策。符合申请条件时可打开「提交退款工单」，选择退款原因并提交。页面会显示工单号。
+
 [接口文档](http://127.0.0.1:8000/docs)也可在同一服务中查看。
 
 ## 接口
@@ -64,9 +67,13 @@ make judge-check
 
 流式响应发送工具事件 `{"event":"tool","name":"query_logistics"}`、可选的引用事件 `{"event":"citations","items":[…]}`、回答 `{"delta":"…"}`、可选的动作事件 `{"event":"actions","items":[…]}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
 
-`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls`、`tool_results` 和 `suggested_actions`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
+`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls`、`tool_results`、`suggested_actions` 和 `interrupt`。待选订单时，`interrupt` 包含订单列表，否则为 `null`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
+
+流式聊天待选订单时会发送 `event: interrupt`，载荷含 `kind="select_order"`、`orders` 和 `conversation_id`。向 `POST /api/actions/resume` 提交同一 `conversation_id` 和所选 `order_id` 可续跑，响应沿用聊天 SSE 格式。
 
 `POST /api/actions/create-ticket` 接收 `conversation_id`、`ticket_type` 和 `description`，返回 `ticket_no` 和 `status`。反馈类别为售后、投诉或咨询，工单创建时为待处理。
+
+`POST /api/actions/create-refund` 接收 `conversation_id`、`order_id` 和 `reason`，返回 `ticket_no` 和 `status`。退款原因可选七天无理由、质量问题、发错货、不想要了、其他。浏览器在续跑和提交退款请求中也会发送 `user_id` 供校验。
 
 `POST /api/extract` 接收 `text`，返回 `order_id`、`request_type` 和 `expected_solution`。订单号缺失时返回 `null`。诉求类型为退款、换货、维修、投诉或其他。上游失败或输出无法解析时返回 HTTP 502。
 
@@ -76,7 +83,7 @@ make judge-check
 curl -sN http://127.0.0.1:8000/api/chat -H 'Content-Type: application/json' \
   -d '{"user_id":"u1","message":"订单 1001 的物流到哪了"}'
 curl -fsS http://127.0.0.1:8000/api/agent -H 'Content-Type: application/json' \
-  -d '{"user_id":"u1","message":"退货政策是什么"}'
+  -d '{"user_id":"u1","message":"电子发票一般多久能开出来？"}'
 curl -fsS http://127.0.0.1:8000/api/extract -H 'Content-Type: application/json' \
   -d '{"text":"订单 MH20260701123 的猫爬架散架了，我要退款"}'
 ```
@@ -108,8 +115,26 @@ make eval-ch05
 
 `make eval-ch05` 使用真实服务、MySQL 与 SQLite checkpoint。若服务使用自定义端口或 checkpoint 路径，可运行 `uv run --locked python -X utf8 -m scripts.eval_ch05 --base-url http://127.0.0.1:8000 --checkpoint-db data/ch05_checkpoints.sqlite` 并替换对应值。验收会创建一条标记为第 5 章验收的工单。
 
-1. 「退货政策是什么」返回可点击的引用，应用日志出现 `route=knowledge` 和 `forced_rag=True`。
+1. 「电子发票一般多久能开出来？」返回可点击的引用，检查点包含 `route=knowledge` 和 `forced_rag=True`。
 2. 「订单 1001 的物流到哪了」先显示 `query_order`，再显示使用快递单号的 `query_logistics`。
 3. 「我要投诉」显示两个独立操作。转人工显示转接通知和问候。点建工单会打开空白表单，确认提交后才显示工单号。
 4. 「你好呀」返回固定的闲聊话术。
 5. 「我手机尾号 1001 那个订单发货没？现在到哪了？」用订单工具的 `tracking_no` 继续查物流，日志显示 Agent 步数大于 1。
+
+### Ch06 意图分流与退款验收
+
+复用开发库数据卷时，先执行以下命令给工单类型增加「退款」。新建数据卷会自动应用同一 SQL 文件。
+
+```sh
+docker compose exec -T mysql mysql -uroot -proot --default-character-set=utf8mb4 mewhelp -e 'source /docker-entrypoint-initdb.d/ch06-ticket-type.sql'
+```
+
+```sh
+make smoke-interrupt
+make eval-coref
+make eval-expand
+make eval-intent
+make eval-ch06
+```
+
+`make eval-ch06` 需要运行中的应用、配置好的模型上游和已导入政策的 Milvus。使用自定义端口或检查点时，通过 `uv run --locked python -X utf8 -m scripts.eval_ch06 --base-url ... --checkpoint-db ...` 指定。会话日志中的 `coref`、`resolved_query`、`route` 和 `retrieve_policy` 对应改写、路由和证据检索。

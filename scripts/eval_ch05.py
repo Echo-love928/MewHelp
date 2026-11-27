@@ -37,7 +37,7 @@ async def main(url: str, checkpoint_db: str) -> int:
             return body, snapshot["channel_values"]["trace"]
 
         async def knowledge():
-            body, trace = await agent("退货政策是什么")
+            body, trace = await agent("电子发票一般多久能开出来？")
             assert trace["route"] == "knowledge" and trace["forced_rag"]
             assert trace["confidence"] == "strong" and "[" in body["answer"]
             question = "ZZ-1654 型电动车动力电池支持高速快充吗？额定电压多少？"
@@ -78,7 +78,7 @@ async def main(url: str, checkpoint_db: str) -> int:
             assert await ticket_numbers(cid) == [result.json()["ticket_no"]]
             assert (await repository.get_conversation(cid)).status == "进行中"
 
-            mixed, trace = await agent("先告诉我订单1001的金额，再为这笔订单创建售后工单，描述是猫砂盆破损。")
+            mixed, trace = await agent("先查订单1001金额，再创建咨询工单，描述是想核对账单。")
             assert trace["route"] == "business" and trace["steps"] > 1
             assert [item["type"] for item in mixed["suggested_actions"]] == ["create_ticket"]
             proposals = [call for call in mixed["tool_calls"] if call["name"] == "create_ticket"]
@@ -87,7 +87,7 @@ async def main(url: str, checkpoint_db: str) -> int:
 
         async def chitchat():
             body, trace = await agent("你好呀")
-            assert trace["route"] == "chitchat" and trace.get("steps", 0) == 0
+            assert trace["route"] == "fallback_script" and trace.get("steps", 0) == 0
             assert body["answer"] == CHITCHAT_REPLY and not body["tool_calls"]
             return "固定答复，Agent 零步"
 

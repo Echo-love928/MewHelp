@@ -2,10 +2,11 @@ import asyncio
 import logging
 import re
 
-from pydantic import BaseModel, Field
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field, field_validator
 
-from app.core.llm import structured
-from app.core.prompts import QUERY_REWRITE_SYSTEM
+from app.core.llm import get_chat_model, structured
+from app.core.prompts import EXPAND_QUERIES_SYSTEM, QUERY_REWRITE_SYSTEM
 
 logger = logging.getLogger(__name__)
 _MODELS = re.compile(r"\b[A-Z]{1,8}-[A-Z0-9]*\d[A-Z0-9-]*\b", re.IGNORECASE)
@@ -18,6 +19,30 @@ _SYNONYMS = (
 class QueryRewrite(BaseModel):
     standard: str = Field(description="标准问法，保留型号和关键条件")
     expanded: list[str] = Field(description="与原问题有关的同义词或俗称")
+
+
+class QueryExpansion(BaseModel, extra="forbid"):
+    queries: list[str] = Field(min_length=3, max_length=3)
+
+    @field_validator("queries")
+    @classmethod
+    def validate_queries(cls, queries: list[str]) -> list[str]:
+        cleaned = [query.strip() for query in queries]
+        if not all(0 < len(query) <= 512 for query in cleaned) or len(set(cleaned)) != 3:
+            raise ValueError("扩写需要三条不同的非空短查询")
+        return cleaned
+
+
+async def expand_queries(query: str) -> list[str]:
+    try:
+        model = get_chat_model(temperature=0).with_structured_output(QueryExpansion, method="json_mode")
+        result = await model.ainvoke([SystemMessage(EXPAND_QUERIES_SYSTEM), HumanMessage(query)])
+        if result is None:
+            raise ValueError("扩写模型返回空结果")
+        return result.queries
+    except Exception as exc:
+        logger.warning("政策扩写失败，使用原查询检索（%s）", type(exc).__name__)
+        return [query]
 
 
 async def understand(query: str) -> QueryRewrite:

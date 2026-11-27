@@ -7,6 +7,7 @@ from weakref import WeakValueDictionary
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
 from app.config import settings
 from app.db import repository
@@ -15,10 +16,15 @@ from app.graph.state import ConversationState
 
 _graph: CompiledStateGraph | None = None
 _turn_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
-REPLY_NODES = {"chitchat_reply", "complaint_reply", "fallback_reply"}
+REPLY_NODES = {"script_reply", "complaint_reply", "fallback_reply"}
+ACTION_TOOLS = {"create_ticket", "submit_refund"}
 
 
 class ConversationNotFound(Exception):
+    pass
+
+
+class InvalidOrderSelection(Exception):
     pass
 
 
@@ -53,12 +59,30 @@ async def _history_from_mysql(conversation_id: int) -> list[HumanMessage | AIMes
     return messages
 
 
+def _config(cid: int) -> dict:
+    return {"configurable": {"thread_id": str(cid)}, "recursion_limit": 2 * settings.max_agent_steps + 10}
+
+
+def _graph_input(cid: int, user_id: str, message: str, history: list) -> ConversationState:
+    return ConversationState(
+        messages=[*history, HumanMessage(message)], user_id=user_id, conversation_id=cid,
+        intent="", route="", resolved_query="", intent_confidence=0.0, order_id="", order_data={},
+        evidence="", citations=[], evidence_strong=False, low_confidence_source=None,
+        low_confidence_reason=None, answer="", steps=0, tokens_used=0, suggested_actions=[],
+        tool_calls=[], tool_results=[],
+    )
+
+
+def _select_order(interrupts) -> dict | None:
+    return next((item.value for item in interrupts if item.value.get("type") == "select_order"), None)
+
+
 @asynccontextmanager
 async def _prepare_turn(user_id: str, message: str, conversation_id: int | None):
     graph = get_graph()
     cid = conversation_id if conversation_id is not None else await repository.create_conversation(user_id)
     async with _turn_locks.setdefault(cid, asyncio.Lock()):
-        config = {"configurable": {"thread_id": str(cid)}, "recursion_limit": 2 * settings.max_agent_steps + 8}
+        config = _config(cid)
         history = []
         if conversation_id is not None:
             conversation = await repository.get_conversation(cid)
@@ -67,56 +91,97 @@ async def _prepare_turn(user_id: str, message: str, conversation_id: int | None)
             if not (await graph.aget_state(config)).values.get("messages"):
                 history = await _history_from_mysql(cid)
         await repository.append_message(cid, "user", content=message)
-        graph_input = ConversationState(
-            messages=[*history, HumanMessage(message)], user_id=user_id, conversation_id=cid,
-            evidence="", citations=[], evidence_strong=False, low_confidence_source=None,
-            low_confidence_reason=None, answer="", steps=0, tokens_used=0, suggested_actions=[],
-            tool_calls=[], tool_results=[],
-        )
-        yield graph, graph_input, config
+        yield graph, _graph_input(cid, user_id, message, history), config
+
+
+@asynccontextmanager
+async def _prepare_resume(cid: int, order_id: str, user_id: str | None):
+    graph = get_graph()
+    async with _turn_locks.setdefault(cid, asyncio.Lock()):
+        conversation = await repository.get_conversation(cid)
+        if conversation is None or (user_id is not None and conversation.user_id != user_id):
+            raise ConversationNotFound(cid)
+        config = _config(cid)
+        snapshot = await graph.aget_state(config)
+        pending = _select_order(snapshot.interrupts)
+        if pending is None:
+            raise InvalidOrderSelection("该会话没有待选订单，请重新发起申请。")
+        if not any(item["order_id"] == order_id for item in pending["orders"]):
+            raise InvalidOrderSelection("请从当前订单列表中选择一笔订单。")
+        yield graph, Command(resume=order_id), config
+
+
+def _turn_result(cid: int, state: dict) -> dict:
+    pending = _select_order(state.get("__interrupt__", ()))
+    return {"conversation_id": cid, "state": state, "interrupt": pending["orders"] if pending else None}
 
 
 async def run_turn(user_id: str, message: str, conversation_id: int | None) -> dict:
     async with _prepare_turn(user_id, message, conversation_id) as (graph, graph_input, config):
         state = await graph.ainvoke(graph_input, config)
-        return {"conversation_id": graph_input["conversation_id"], "state": state}
+        return _turn_result(graph_input["conversation_id"], state)
 
 
-async def stream_turn(user_id: str, message: str, conversation_id: int | None) -> AsyncGenerator[dict, None]:
+async def resume_turn(cid: int, order_id: str, *, user_id: str | None = None) -> dict:
+    async with _prepare_resume(cid, order_id, user_id) as (graph, command, config):
+        return _turn_result(cid, await graph.ainvoke(command, config))
+
+
+async def _stream_events(graph, graph_input, config, cid: int) -> AsyncGenerator[dict, None]:
     actions = []
     chunks = []
     sent_citations = []
-    async with _prepare_turn(user_id, message, conversation_id) as (graph, graph_input, config):
-        async with aclosing(graph.astream(graph_input, config, stream_mode=["messages", "updates"])) as stream:
-            async for mode, payload in stream:
-                if mode == "messages":
-                    msg, metadata = payload
-                    if metadata.get("langgraph_node") == "agent_llm" and msg.text:
-                        chunks.append(msg.text)
+    pending = None
+    async with aclosing(graph.astream(graph_input, config, stream_mode=["messages", "updates"])) as stream:
+        async for mode, payload in stream:
+            if mode == "messages":
+                msg, metadata = payload
+                if metadata.get("langgraph_node") == "main_agent" and msg.text:
+                    chunks.append(msg.text)
+                continue
+
+            if "__interrupt__" in payload:
+                pending = _select_order(payload["__interrupt__"])
+                continue
+            for node, update in payload.items():
+                if not isinstance(update, dict):
                     continue
+                if node == "main_agent":
+                    # Some models emit text before deciding to call a tool. Release only the final step.
+                    if answer := update.get("answer"):
+                        for chunk in (chunks if "".join(chunks) == answer else [answer]):
+                            yield {"type": "delta", "text": chunk}
+                    elif update["steps"] < settings.max_agent_steps:
+                        for call in update["messages"][0].tool_calls:
+                            if call["name"] not in ACTION_TOOLS:
+                                yield {"type": "tool", "name": call["name"]}
+                    chunks.clear()
+                if node in REPLY_NODES:
+                    yield {"type": "delta", "text": update["answer"]}
+                citations = update.get("citations")
+                if citations and citations != sent_citations:
+                    sent_citations = citations
+                    yield {"type": "citations", "items": citations}
+                if "suggested_actions" in update:
+                    actions = update["suggested_actions"]
 
-                for node, update in payload.items():
-                    if not isinstance(update, dict):
-                        continue
-                    if node == "agent_llm":
-                        # Some models emit text before deciding to call a tool. Release only the final step.
-                        if answer := update.get("answer"):
-                            for chunk in (chunks if "".join(chunks) == answer else [answer]):
-                                yield {"type": "delta", "text": chunk}
-                        elif update["steps"] < settings.max_agent_steps:
-                            for call in update["messages"][0].tool_calls:
-                                if call["name"] != "create_ticket":
-                                    yield {"type": "tool", "name": call["name"]}
-                        chunks.clear()
-                    if node in REPLY_NODES:
-                        yield {"type": "delta", "text": update["answer"]}
-                    citations = update.get("citations")
-                    if citations and citations != sent_citations:
-                        sent_citations = citations
-                        yield {"type": "citations", "items": citations}
-                    if "suggested_actions" in update:
-                        actions = update["suggested_actions"]
-
+    if pending:
+        yield {"type": "interrupt", "kind": pending["type"], "orders": pending["orders"], "conversation_id": cid}
+        return
     if actions:
         yield {"type": "actions", "items": actions}
-    yield {"type": "done", "conversation_id": graph_input["conversation_id"]}
+    yield {"type": "done", "conversation_id": cid}
+
+
+async def stream_turn(user_id: str, message: str, conversation_id: int | None) -> AsyncGenerator[dict, None]:
+    async with _prepare_turn(user_id, message, conversation_id) as (graph, graph_input, config):
+        async with aclosing(_stream_events(graph, graph_input, config, graph_input["conversation_id"])) as events:
+            async for event in events:
+                yield event
+
+
+async def stream_resume(cid: int, order_id: str, *, user_id: str | None = None) -> AsyncGenerator[dict, None]:
+    async with _prepare_resume(cid, order_id, user_id) as (graph, command, config):
+        async with aclosing(_stream_events(graph, command, config, cid)) as events:
+            async for event in events:
+                yield event

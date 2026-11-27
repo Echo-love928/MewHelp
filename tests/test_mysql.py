@@ -74,7 +74,10 @@ async def test_ticket_uses_system_conversation_without_transferring(db_session_f
 
 async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, monkeypatch, tmp_path):
     async def classify(_, **kwargs):
-        return "物流"
+        return {"intent": "物流", "confidence": 0.95}
+
+    async def resolve(query, history):
+        return query
 
     class Model:
         def bind_tools(self, _):
@@ -90,6 +93,7 @@ async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, mo
 
     monkeypatch.setattr(settings, "checkpointer_db_path", str(tmp_path / "checkpoints.sqlite"))
     monkeypatch.setattr(nodes.intent, "classify", classify)
+    monkeypatch.setattr(nodes.coref, "resolve", resolve)
     monkeypatch.setattr(nodes, "get_chat_model", lambda **_: Model())
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test",

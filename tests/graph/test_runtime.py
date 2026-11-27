@@ -17,7 +17,7 @@ async def test_checkpoint_continues_after_restart_and_clears_actions(checkpoint,
     seen = []
 
     async def classify(query, **_):
-        return "投诉" if query == "我要投诉" else "订单"
+        return {"intent": "投诉" if query == "我要投诉" else "订单", "confidence": 0.95}
 
     class Model:
         def bind_tools(self, tools):
@@ -54,7 +54,7 @@ async def test_same_conversation_turns_serialize_and_import_old_audit(checkpoint
     prompts = []
 
     async def classify(_, **kwargs):
-        return "订单"
+        return {"intent": "订单", "confidence": 0.95}
 
     class Model:
         def bind_tools(self, tools):
@@ -86,7 +86,7 @@ async def test_stream_filters_intermediate_text(checkpoint, fake_repository, mon
     calls = 0
 
     async def classify(_, **kwargs):
-        return "物流"
+        return {"intent": "物流", "confidence": 0.95}
 
     class Model:
         def bind_tools(self, tools):

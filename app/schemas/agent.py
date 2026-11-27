@@ -2,6 +2,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.schemas.actions import OrderChoice, RefundFormAction
 from app.schemas.chat import ChatRequest
 
 
@@ -49,7 +50,7 @@ class CreateTicketAction(BaseModel):
     draft: TicketDraft
 
 
-SuggestedAction = Annotated[TransferHumanAction | CreateTicketAction, Field(discriminator="type")]
+SuggestedAction = Annotated[TransferHumanAction | CreateTicketAction | RefundFormAction, Field(discriminator="type")]
 
 
 class AgentResponse(BaseModel):
@@ -58,3 +59,4 @@ class AgentResponse(BaseModel):
     tool_calls: list[ToolCallView]
     tool_results: list[ToolResultView]
     suggested_actions: list[SuggestedAction] = Field(default_factory=list)
+    interrupt: list[OrderChoice] | None = None

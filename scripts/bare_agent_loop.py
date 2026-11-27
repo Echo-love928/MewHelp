@@ -14,7 +14,7 @@ from app.tools.registry import get_all_tools
 
 
 async def run_agent(query: str) -> str:
-    model = get_chat_model().bind_tools(get_all_tools())
+    model = get_chat_model().bind_tools([tool for tool in get_all_tools() if tool.name != "submit_refund"])
     messages = [SystemMessage(AGENT_SYSTEM), HumanMessage(query)]
     for step in range(1, settings.max_agent_steps + 1):
         reply = await model.ainvoke(messages)

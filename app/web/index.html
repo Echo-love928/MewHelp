@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#f9dfb5">
     <title>小喵臻选 · 智能客服</title>
     <link rel="stylesheet" href="/static/theme.css">
-    <link rel="stylesheet" href="/static/chat.css?v=6">
+    <link rel="stylesheet" href="/static/chat.css?v=8">
     <script src="/static/markdown.js?v=2" defer></script>
-    <script src="/static/chat.js?v=4" defer></script>
+    <script src="/static/chat.js?v=7" defer></script>
   </head>
   <body>
     <main class="workspace" aria-labelledby="chat-title">
@@ -79,6 +79,27 @@
         <div class="ticket-controls">
           <button id="ticket-cancel" type="button">取消</button>
           <button id="ticket-submit" type="submit">提交工单</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="refund-dialog" aria-labelledby="refund-title">
+      <form id="refund-form">
+        <h2 id="refund-title">提交退款工单</h2>
+        <label for="refund-order">订单号</label>
+        <input id="refund-order" name="order_id" type="text" readonly>
+        <label for="refund-reason">退款原因</label>
+        <select id="refund-reason" name="reason" required autofocus>
+          <option value="" disabled selected>请选择退款原因</option>
+          <option value="七天无理由">七天无理由</option>
+          <option value="质量问题">质量问题</option>
+          <option value="发错货">发错货</option>
+          <option value="不想要了">不想要了</option>
+          <option value="其他">其他</option>
+        </select>
+        <p id="refund-error" class="message-error" role="alert" hidden></p>
+        <div class="ticket-controls">
+          <button id="refund-cancel" type="button">取消</button>
+          <button id="refund-submit" type="submit">提交申请</button>
         </div>
       </form>
     </dialog>

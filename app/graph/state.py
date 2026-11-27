@@ -13,6 +13,10 @@ class ConversationState(TypedDict, total=False):
     user_id: str
     conversation_id: int
     intent: str
+    resolved_query: str
+    intent_confidence: float
+    order_id: str
+    order_data: dict
     route: str
     evidence: str
     citations: list[dict]

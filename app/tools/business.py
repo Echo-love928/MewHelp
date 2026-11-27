@@ -7,9 +7,9 @@ from pydantic import StringConstraints
 from app.core import retrieval
 from app.core.rag import assess_evidence, citations_for, format_evidence
 from app.db import repository
+from app.schemas.actions import OrderId
 from app.schemas.agent import TicketDescription, TicketType
 
-OrderId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 TrackingNo = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=64)]
 Keyword = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 
@@ -19,9 +19,8 @@ def _logistics_state(tracking_no: str) -> tuple[str, str]:
     return rng.choice(["已揽件", "运输中", "派送中", "已签收"]), rng.choice(["深圳", "广州", "杭州", "上海", "成都"])
 
 
-@tool
-async def query_order(order_id: OrderId) -> dict:
-    """查订单状态、金额、商品和快递单号。演示也接受四位手机号尾号作为查询键，例如 1001。"""
+def order_snapshot(order_id: str) -> dict:
+    """与订单选择器共用的稳定演示数据。"""
     rng = Random(f"order:{order_id}")
     status = rng.choice(["待付款", "已付款", "已发货", "已签收"])
     tracking_no = None
@@ -37,6 +36,26 @@ async def query_order(order_id: OrderId) -> dict:
         "product": rng.choice(["智能猫砂盆", "猫粮 5kg", "猫爬架", "自动饮水机"]),
         "tracking_no": tracking_no,
     }
+
+
+def list_user_orders(user_id: str) -> list[dict]:
+    rng = Random(f"user_orders:{user_id}")
+    order_ids = rng.sample(range(1000, 10000), rng.randint(2, 4))
+    fields = ("order_id", "product", "status", "amount")
+    orders = (order_snapshot(str(order_id)) for order_id in order_ids)
+    return [{key: order[key] for key in fields} for order in orders]
+
+
+@tool
+async def query_order(order_id: OrderId) -> dict:
+    """查订单状态、金额、商品和快递单号。演示也接受四位手机号尾号作为查询键，例如 1001。"""
+    return order_snapshot(order_id)
+
+
+@tool
+async def submit_refund(order_id: OrderId) -> dict:
+    """政策及订单条件支持申请退款时，为当前订单提议显示退款表单。此调用不创建工单。"""
+    return {"type": "refund_form", "draft": {"order_id": order_id}}
 
 
 @tool

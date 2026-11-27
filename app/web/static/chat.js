@@ -12,6 +12,11 @@ const ticketDescription = document.querySelector("#ticket-description");
 const ticketError = document.querySelector("#ticket-error");
 const ticketSubmit = document.querySelector("#ticket-submit");
 const ticketCancel = document.querySelector("#ticket-cancel");
+const refundDialog = document.querySelector("#refund-dialog");
+const refundForm = document.querySelector("#refund-form");
+const refundError = document.querySelector("#refund-error");
+const refundSubmit = document.querySelector("#refund-submit");
+const refundCancel = document.querySelector("#refund-cancel");
 
 const segmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter("zh-CN", { granularity: "grapheme" })
@@ -25,6 +30,8 @@ const storedConversation = Number(localStorage.getItem(conversationKey));
 let conversationId = Number.isSafeInteger(storedConversation) && storedConversation > 0 ? storedConversation : null;
 let activeTurn = null;
 let ticketTarget = null;
+let refundTarget = null;
+let orderPicker = null;
 
 function createUserId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -81,8 +88,8 @@ function addCitations(bubble, items) {
     if (node.parentElement.closest("a, code, pre")) continue;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
-    for (const match of node.textContent.matchAll(/\[(\d+)\]/g)) {
-      const item = citations.get(Number(match[1]));
+    for (const match of node.textContent.matchAll(/\[(\d+)\]|【(\d+)】/g)) {
+      const item = citations.get(Number(match[1] ?? match[2]));
       if (!item) continue;
       const marker = document.createElement("sup");
       const button = document.createElement("button");
@@ -170,6 +177,15 @@ function addActions(bubble, items, cid) {
         ticketError.hidden = true;
         ticketDialog.showModal();
       });
+    } else if (item.type === "refund_form" && typeof item.draft?.order_id === "string") {
+      button.textContent = "提交退款工单";
+      button.addEventListener("click", () => {
+        refundTarget = { cid, button, status };
+        refundForm.reset();
+        refundForm.elements.order_id.value = item.draft.order_id;
+        refundError.hidden = true;
+        refundDialog.showModal();
+      });
     } else {
       continue;
     }
@@ -191,6 +207,19 @@ ticketDialog.addEventListener("click", (event) => {
 });
 ticketDescription.addEventListener("input", () => ticketDescription.setCustomValidity(""));
 
+async function postTicket(url, payload, failure) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json();
+  if (!response.ok || typeof body?.ticket_no !== "string") {
+    throw new Error(typeof body?.detail === "string" ? body.detail : failure);
+  }
+  return body.ticket_no;
+}
+
 ticketForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!ticketTarget || ticketSubmit.disabled) return;
@@ -203,17 +232,11 @@ ticketForm.addEventListener("submit", async (event) => {
   ticketSubmit.textContent = "提交中…";
   ticketError.hidden = true;
   try {
-    const response = await fetch("/api/actions/create-ticket", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversation_id: cid, ticket_type: ticketForm.elements.ticket_type.value, description }),
-    });
-    const body = await response.json();
-    if (!response.ok || typeof body.ticket_no !== "string") {
-      throw new Error(typeof body.detail === "string" ? body.detail : "暂时无法创建工单，请稍后重试。");
-    }
+    const ticketNo = await postTicket("/api/actions/create-ticket", {
+      conversation_id: cid, ticket_type: ticketForm.elements.ticket_type.value, description,
+    }, "暂时无法创建工单，请稍后重试。");
     button.disabled = true;
-    status.textContent = `工单已创建 ${body.ticket_no}`;
+    status.textContent = `工单已创建 ${ticketNo}`;
     ticketDialog.close();
     input.focus();
   } catch (error) {
@@ -223,6 +246,40 @@ ticketForm.addEventListener("submit", async (event) => {
   } finally {
     ticketSubmit.disabled = ticketCancel.disabled = false;
     ticketSubmit.textContent = "提交工单";
+  }
+});
+
+refundCancel.addEventListener("click", () => refundDialog.close());
+refundDialog.addEventListener("cancel", (event) => {
+  if (refundSubmit.disabled) event.preventDefault();
+});
+refundDialog.addEventListener("click", (event) => {
+  if (event.target === refundDialog && !refundSubmit.disabled) refundDialog.close();
+});
+
+refundForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!refundTarget || refundSubmit.disabled || !refundForm.reportValidity()) return;
+  const { cid, button, status } = refundTarget;
+  const fallback = "暂时无法提交退款申请，请稍后重试。";
+  refundSubmit.disabled = refundCancel.disabled = true;
+  refundSubmit.textContent = "提交中…";
+  refundError.hidden = true;
+  try {
+    const ticketNo = await postTicket("/api/actions/create-refund", {
+      conversation_id: cid, user_id: userId,
+      order_id: refundForm.elements.order_id.value, reason: refundForm.elements.reason.value,
+    }, fallback);
+    button.disabled = true;
+    status.textContent = `退款申请已提交，工单号 ${ticketNo}`;
+    refundDialog.close();
+    input.focus();
+  } catch (error) {
+    refundError.textContent = error instanceof TypeError || error instanceof SyntaxError ? fallback : error.message;
+    refundError.hidden = false;
+  } finally {
+    refundSubmit.disabled = refundCancel.disabled = false;
+    refundSubmit.textContent = "提交申请";
   }
 });
 
@@ -322,7 +379,7 @@ async function readChatStream(response, onEvent) {
           if (eventType === "message" && payload === "[DONE]") return;
           const event = payload ? parseEvent(payload) : {};
           if (eventType === "error") throw new Error(event?.message || "回复失败，请稍后重试。");
-          if (eventType === "message" && payload) onEvent(event);
+          if ((eventType === "message" || eventType === "interrupt") && payload) onEvent(event);
           eventType = "message";
           data = [];
         } else if (!line.startsWith(":")) {
@@ -362,33 +419,74 @@ function showReplyError(bubble, message) {
   announcement.textContent = message;
 }
 
-async function submitMessage(event) {
-  event.preventDefault();
-  const message = input.value.trim();
-  if (activeTurn || !message) return;
+function disableOrderPicker() {
+  if (!orderPicker) return;
+  for (const button of orderPicker.querySelectorAll("button")) button.disabled = true;
+  orderPicker = null;
+}
 
+function showOrderPicker(bubble, orders, cid) {
+  bubble.closest(".message").classList.add("has-order-picker");
+  const prompt = bubble.querySelector(".reply-text");
+  prompt.textContent = "请选择要查询售后的订单。";
+  const picker = document.createElement("div");
+  picker.className = "order-picker";
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", "选择订单");
+  const currency = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" });
+  for (const order of orders) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "order-card";
+    button.setAttribute("aria-pressed", "false");
+    const product = document.createElement("strong");
+    product.textContent = order.product;
+    const id = document.createElement("span");
+    id.textContent = `订单 ${order.order_id}`;
+    const details = document.createElement("span");
+    details.textContent = `${order.status} · ${currency.format(order.amount)}`;
+    button.append(product, id, details);
+    button.addEventListener("click", async () => {
+      if (activeTurn || orderPicker !== picker) return;
+      const buttons = picker.querySelectorAll("button");
+      for (const card of buttons) card.disabled = true;
+      button.setAttribute("aria-pressed", "true");
+      const completed = await streamReply("/api/actions/resume", {
+        conversation_id: cid, user_id: userId, order_id: order.order_id,
+      }, "正在查询订单和退款政策。");
+      if (completed) {
+        if (orderPicker === picker) orderPicker = null;
+        prompt.textContent = `已选订单 ${order.order_id}`;
+      } else if (orderPicker === picker) {
+        button.setAttribute("aria-pressed", "false");
+        for (const card of buttons) card.disabled = false;
+      }
+    });
+    picker.append(button);
+  }
+  bubble.append(picker);
+  orderPicker = picker;
+}
+
+async function streamReply(url, payload, waitingMessage) {
   const turn = new AbortController();
   activeTurn = turn;
-  input.value = "";
   syncComposer();
-  input.focus();
-  shortcuts.hidden = true;
-  messages.hidden = false;
-  addMessage("user", message);
   const bubble = addMessage("assistant", "");
   bubble.dataset.state = "waiting";
   transcript.scrollTop = transcript.scrollHeight;
-  announcement.textContent = "小喵正在回复。";
+  announcement.textContent = waitingMessage;
 
   const typewriter = createTypewriter(bubble, turn.signal);
   let citations = [];
   let actions = [];
   let replyConversationId = null;
+  let pendingOrders = null;
   try {
-    const response = await fetch("/api/chat", {
+    const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ user_id: userId, message, conversation_id: conversationId }),
+      body: JSON.stringify(payload),
       signal: turn.signal,
     });
     await readChatStream(response, (event) => {
@@ -397,7 +495,11 @@ async function submitMessage(event) {
       if (event.event === "tool" && typeof event.name === "string") typewriter.addTool(event.name);
       if (event.event === "citations" && Array.isArray(event.items)) citations = event.items;
       if (event.event === "actions" && Array.isArray(event.items)) actions = event.items;
-      if (event.event === "done" && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
+      if (event.event === "interrupt" && event.kind === "select_order" && Array.isArray(event.orders)) {
+        pendingOrders = event.orders;
+      }
+      if ((event.event === "done" || event.event === "interrupt")
+        && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
         conversationId = event.conversation_id;
         replyConversationId = conversationId;
         localStorage.setItem(conversationKey, String(conversationId));
@@ -405,15 +507,21 @@ async function submitMessage(event) {
     });
     await typewriter.finish();
     if (activeTurn === turn) {
+      if (replyConversationId === null) throw new Error("回复意外中断，请重试。");
       delete bubble.dataset.state;
       followLatest(() => {
+        if (pendingOrders?.length) {
+          showOrderPicker(bubble, pendingOrders, replyConversationId);
+          return;
+        }
         if (typewriter.text.trim()) {
           addCitations(bubble, citations);
           addFeedback(bubble);
         }
         if (actions.length && replyConversationId) addActions(bubble, actions, replyConversationId);
       });
-      announcement.textContent = `小喵：${typewriter.text}`;
+      announcement.textContent = pendingOrders?.length ? "请选择订单。" : `小喵：${typewriter.text}`;
+      return true;
     }
   } catch (error) {
     await typewriter.finish();
@@ -427,6 +535,20 @@ async function submitMessage(event) {
       syncComposer();
     }
   }
+  return false;
+}
+
+async function submitMessage(event) {
+  event.preventDefault();
+  const message = input.value.trim();
+  if (activeTurn || !message) return;
+  disableOrderPicker();
+  input.value = "";
+  input.focus();
+  shortcuts.hidden = true;
+  messages.hidden = false;
+  addMessage("user", message);
+  await streamReply("/api/chat", { user_id: userId, message, conversation_id: conversationId }, "小喵正在回复。");
 }
 
 composer.addEventListener("submit", submitMessage);
@@ -442,6 +564,7 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   const previousTurn = activeTurn;
   activeTurn = null;
   previousTurn?.abort();
+  disableOrderPicker();
   conversationId = null;
   localStorage.removeItem(conversationKey);
   messages.replaceChildren();

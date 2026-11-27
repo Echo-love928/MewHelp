@@ -44,15 +44,10 @@ def _frame(data: dict, event: str | None = None) -> str:
     return f"{prefix}data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-@router.post("/api/chat", response_class=EventStreamResponse)
-async def chat(req: ChatRequest) -> EventStreamResponse:
-    validate_token_budget(req.message)
-
+def graph_event_response(source: AsyncGenerator[dict, None]) -> EventStreamResponse:
     async def event_stream() -> AsyncGenerator[str, None]:
         try:
-            async with aclosing(runtime.stream_turn(
-                req.user_id, req.message, req.conversation_id,
-            )) as events:
+            async with aclosing(source) as events:
                 async for event in events:
                     kind = event["type"]
                     if kind == "delta":
@@ -61,10 +56,16 @@ async def chat(req: ChatRequest) -> EventStreamResponse:
                         yield _frame({"event": "tool", "name": event["name"]})
                     elif kind in ("citations", "actions"):
                         yield _frame({"event": kind, "items": event["items"]})
+                    elif kind == "interrupt":
+                        yield _frame({"event": kind, "kind": event["kind"], "orders": event["orders"],
+                                      "conversation_id": event["conversation_id"]}, "interrupt")
                     elif kind == "done":
                         yield _frame({"event": "done", "conversation_id": event["conversation_id"]})
         except runtime.ConversationNotFound:
             yield _frame({"message": "会话不存在，请开始新对话"}, "error")
+            return
+        except runtime.InvalidOrderSelection as exc:
+            yield _frame({"message": str(exc)}, "error")
             return
         except SQLAlchemyError as exc:
             logger.warning("数据库错误（%s）", type(exc).__name__)
@@ -78,3 +79,9 @@ async def chat(req: ChatRequest) -> EventStreamResponse:
         yield "data: [DONE]\n\n"
 
     return EventStreamResponse(event_stream())
+
+
+@router.post("/api/chat", response_class=EventStreamResponse)
+async def chat(req: ChatRequest) -> EventStreamResponse:
+    validate_token_budget(req.message)
+    return graph_event_response(runtime.stream_turn(req.user_id, req.message, req.conversation_id))

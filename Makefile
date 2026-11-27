@@ -2,6 +2,7 @@
 .PHONY: kb-init kb-preview kb-build kb-vectorize seed-conv kb-mine kb-reset smoke-embed eval-retrieval eval-mining
 .PHONY: milvus-up milvus-down smoke-rag rag-init eval-rag eval-check judge-check
 .PHONY: smoke-langgraph demo-ch05 eval-intent eval-ch05
+.PHONY: smoke-interrupt eval-coref eval-expand eval-ch06
 
 dev:
 	bash scripts/dev.sh
@@ -73,11 +74,23 @@ judge-check:
 smoke-langgraph:
 	uv run --locked python -X utf8 -m scripts.smoke_langgraph
 
+smoke-interrupt:
+	uv run --locked python -X utf8 -m scripts.smoke_interrupt
+
 demo-ch05:
 	uv run --locked python -X utf8 -m scripts.bare_agent_loop
 
 eval-intent:
 	uv run --locked python -X utf8 -m scripts.eval_intent
+
+eval-coref:
+	uv run --locked python -X utf8 -m scripts.eval_coref
+
+eval-expand:
+	uv run --locked python -X utf8 -m scripts.eval_expand
+
+eval-ch06:
+	uv run --locked python -X utf8 -m scripts.eval_ch06
 
 eval-ch05:
 	uv run --locked python -X utf8 -m scripts.eval_ch05

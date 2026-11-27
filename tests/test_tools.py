@@ -27,7 +27,7 @@ async def test_demo_order_has_consistent_logistics():
 
 def test_registry_hides_injected_conversation_id_from_model():
     assert {tool.name for tool in registry.get_all_tools()} == {
-        "query_order", "query_product", "query_logistics", "query_faq", "create_ticket",
+        "query_order", "query_product", "query_logistics", "query_faq", "create_ticket", "submit_refund",
     }
     schema = convert_to_openai_tool(business.create_ticket)["function"]["parameters"]
     assert set(schema["properties"]) == {"description", "ticket_type"}

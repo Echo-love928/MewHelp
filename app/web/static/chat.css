@@ -336,7 +336,7 @@ button:disabled { cursor: default; }
   cursor: pointer;
 }
 .citation-marker:hover { text-decoration: underline; }
-#citation-dialog, #ticket-dialog {
+#citation-dialog, #ticket-dialog, #refund-dialog {
   width: min(610px, calc(100% - 32px));
   max-height: 85dvh;
   padding: 0;
@@ -345,7 +345,7 @@ button:disabled { cursor: default; }
   color: var(--ink);
   box-shadow: 5px 5px 0 var(--ink);
 }
-#citation-dialog::backdrop, #ticket-dialog::backdrop { background: #34262e91; }
+#citation-dialog::backdrop, #ticket-dialog::backdrop, #refund-dialog::backdrop { background: #34262e91; }
 .citation-panel { padding: 18px 22px; }
 .citation-panel h2 { margin: 0 0 6px; font-size: 1.125rem; overflow-wrap: anywhere; }
 .citation-panel form { float: right; margin: 0 0 6px 12px; }
@@ -368,7 +368,7 @@ button:disabled { cursor: default; }
 .reply-feedback button:disabled { cursor: default; opacity: .44; box-shadow: none; }
 .reply-feedback button[aria-pressed="true"] { background: var(--apricot); opacity: 1; }
 .citation-marker:focus-visible, .reply-feedback button:focus-visible, .citation-panel button:focus-visible,
-.reply-actions button:focus-visible, #ticket-dialog :is(button, select, textarea):focus-visible {
+.reply-actions button:focus-visible, :is(#ticket-dialog, #refund-dialog) :is(button, select, textarea, input):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -379,11 +379,11 @@ button:disabled { cursor: default; }
 .reply-actions button:disabled, .ticket-controls button:disabled { opacity: .55; cursor: default; box-shadow: none; }
 .ticket-result, .transfer-notice { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .transfer-notice { margin: 8px 0; }
-#ticket-dialog { width: min(452px, calc(100% - 32px)); }
-#ticket-form { display: grid; gap: 8px; padding: clamp(14px, 4vw, 22px); }
-#ticket-form h2 { margin: 0 0 6px; font-size: 1.125rem; }
-#ticket-form label { font-weight: 700; }
-#ticket-form :is(select, textarea) {
+:is(#ticket-dialog, #refund-dialog) { width: min(452px, calc(100% - 32px)); }
+:is(#ticket-form, #refund-form) { display: grid; gap: 8px; padding: clamp(14px, 4vw, 22px); }
+:is(#ticket-form, #refund-form) h2 { margin: 0 0 6px; font-size: 1.125rem; }
+:is(#ticket-form, #refund-form) label { font-weight: 700; }
+:is(#ticket-form, #refund-form) :is(select, textarea, input) {
   min-height: 44px;
   width: 100%;
   padding: 8px;
@@ -394,4 +394,36 @@ button:disabled { cursor: default; }
 }
 #ticket-description { resize: vertical; }
 .ticket-controls { justify-content: flex-end; margin-top: 8px; }
-#ticket-submit { background: var(--apricot); }
+:is(#ticket-submit, #refund-submit) { background: var(--apricot); }
+#refund-order { background: var(--canvas); }
+
+.message.has-order-picker { width: 460px; }
+.has-order-picker .message-content { flex: 1; }
+.order-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+.order-card {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.order-card:hover:not(:disabled), .order-card[aria-pressed="true"] { background: var(--apricot); }
+.order-card:disabled { cursor: default; }
+.order-card:disabled:not([aria-pressed="true"]) { opacity: .65; }
+.order-card span { color: var(--muted); font-size: .85rem; }
+
+@media (max-width: 360px) {
+  .order-picker { grid-template-columns: 1fr; }
+}

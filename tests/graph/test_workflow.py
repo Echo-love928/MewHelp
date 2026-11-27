@@ -5,7 +5,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from langgraph.graph.message import add_messages
 
 from app.config import settings
-from app.core.prompts import CHITCHAT_REPLY, FALLBACK_REPLY, STEP_LIMIT_REPLY
+from app.core.prompts import CHITCHAT_REPLY, FALLBACK_REPLY, OTHER_REPLY, STEP_LIMIT_REPLY
 from app.graph import nodes
 from app.graph.build import build_graph
 from app.graph.routing import route_by_intent, should_continue
@@ -17,8 +17,9 @@ def test_state_and_routes():
     assert merge_dict(None, {"a": 1}) == {"a": 1}
     assert [m.text for m in add_messages([HumanMessage("问")], [AIMessage("答")])] == ["问", "答"]
     mapping = {
-        "商品咨询": "knowledge", "退款退货": "knowledge", "物流": "business",
-        "订单": "business", "售后": "business", "投诉": "complaint", "闲聊": "chitchat",
+        "商品咨询": "knowledge", "退款退货": "refund_flow", "物流": "business",
+        "订单": "business", "售后": "refund_flow", "投诉": "escalate",
+        "闲聊": "fallback_script", "其他": "fallback_script",
     }
     assert {intent: route_by_intent({"intent": intent}) for intent in mapping} == mapping
     assert route_by_intent({"intent": "未知"}) == "business"
@@ -46,7 +47,7 @@ def script_model(monkeypatch, *replies):
 
 async def run_graph(monkeypatch, fake_repository, label, question):
     async def classify(_, **kwargs):
-        return label
+        return {"intent": label, "confidence": 0.95}
 
     monkeypatch.setattr(nodes.intent, "classify", classify)
     cid = await nodes.repository.create_conversation("u1")
@@ -57,7 +58,7 @@ async def test_weak_evidence_stops_before_generation(monkeypatch, fake_repositor
     recorded = []
 
     async def search(query):
-        assert query == "退货规则是什么"
+        assert query == "这款猫粮有多重"
         return []
 
     async def record(*args):
@@ -66,29 +67,29 @@ async def test_weak_evidence_stops_before_generation(monkeypatch, fake_repositor
     monkeypatch.setattr(nodes.retrieval, "search_knowledge", search)
     monkeypatch.setattr(nodes.repository, "insert_low_confidence", record)
     script_model(monkeypatch)
-    out = await run_graph(monkeypatch, fake_repository, "退款退货", "退货规则是什么")
+    out = await run_graph(monkeypatch, fake_repository, "商品咨询", "这款猫粮有多重")
     assert out["answer"] == FALLBACK_REPLY
     assert out["trace"]["forced_rag"] and out["trace"]["confidence"] == "weak"
     assert out.get("steps", 0) == 0
-    assert [(args[1], args[2]) for args in recorded] == [("退货规则是什么", "retrieval_low_conf")]
+    assert [(args[1], args[2]) for args in recorded] == [("这款猫粮有多重", "retrieval_low_conf")]
 
 
 async def test_strong_evidence_is_given_to_agent(monkeypatch, fake_repository):
     async def search(_):
-        return [{"id": 7, "question": "退货规则", "answer": "签收后七天", "rerank_score": 0.95}]
+        return [{"id": 7, "question": "猫粮规格", "answer": "每袋五千克", "rerank_score": 0.95}]
 
     async def assess(query, hits):
         assert hits[0]["id"] == 7
         return None, None
 
     def answer(messages):
-        assert "[1]" in messages[0].text and "签收后七天" in messages[0].text
-        return AIMessage("签收后七天内可退货。[1]")
+        assert "[1]" in messages[0].text and "每袋五千克" in messages[0].text
+        return AIMessage("这款猫粮每袋五千克。[1]")
 
     monkeypatch.setattr(nodes.retrieval, "search_knowledge", search)
     monkeypatch.setattr(nodes, "assess_evidence", assess)
     script_model(monkeypatch, answer)
-    out = await run_graph(monkeypatch, fake_repository, "退款退货", "退货规则是什么")
+    out = await run_graph(monkeypatch, fake_repository, "商品咨询", "这款猫粮有多重")
     assert out["answer"].endswith("[1]")
     assert out["trace"]["confidence"] == "strong"
     assert out["citations"][0]["chunk_id"] == 7
@@ -150,7 +151,7 @@ async def test_ticket_tool_is_a_proposal(monkeypatch, fake_repository):
     script_model(monkeypatch, AIMessage("", tool_calls=[
         tool_call("create_ticket", ticket_type="售后", description="猫砂盆损坏"),
     ]), close)
-    out = await run_graph(monkeypatch, fake_repository, "售后", "报修猫砂盆")
+    out = await run_graph(monkeypatch, fake_repository, "订单", "为我的订单创建工单")
     assert out["suggested_actions"] == [{"type": "create_ticket", "draft": {
         "ticket_type": "售后", "description": "猫砂盆损坏",
     }}]
@@ -164,3 +165,5 @@ async def test_complaint_and_chitchat_exit_without_agent(monkeypatch, fake_repos
     assert complaint["suggested_actions"][1]["draft"]["description"] == "我要投诉"
     chat = await run_graph(monkeypatch, fake_repository, "闲聊", "你好")
     assert chat["answer"] == CHITCHAT_REPLY
+    other = await run_graph(monkeypatch, fake_repository, "其他", "画一张地图")
+    assert other["answer"] == OTHER_REPLY

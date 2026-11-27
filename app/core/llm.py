@@ -5,7 +5,9 @@ from pydantic import BaseModel
 from app.config import settings
 
 
-def get_chat_model(streaming: bool = False, temperature: float = 0.3, *, rag: bool = False) -> ChatOpenAI:
+def get_chat_model(
+    streaming: bool = False, temperature: float = 0.3, *, rag: bool = False, model: str | None = None,
+) -> ChatOpenAI:
     siliconflow_rag = rag and settings.rag_chat_base_url.rstrip("/") == "https://api.siliconflow.cn/v1"
     key = settings.chat_api_key
     if rag:
@@ -17,7 +19,7 @@ def get_chat_model(streaming: bool = False, temperature: float = 0.3, *, rag: bo
         if not key:
             raise RuntimeError("请配置 RAG_CHAT_API_KEY")
     return ChatOpenAI(
-        model=settings.rag_chat_model if rag else settings.chat_model,
+        model=model or (settings.rag_chat_model if rag else settings.chat_model),
         base_url=settings.rag_chat_base_url if rag else settings.chat_base_url,
         api_key=key,
         streaming=streaming,

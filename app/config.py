@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,6 +15,10 @@ class Settings(BaseSettings):
     chat_model: str = Field(min_length=1)
     chat_base_url: str = Field(min_length=1)
     chat_api_key: SecretStr = Field(min_length=1)
+    intent_model: str = ""
+    intent_small_model: str = ""
+    intent_mode: Literal["accuracy", "cost"] = "accuracy"
+    intent_conf_threshold: float = Field(default=0.75, ge=0, le=1)
     token_budget: int = Field(default=2000, gt=0)
     max_agent_steps: int = Field(default=6, gt=0)
     checkpointer_db_path: str = Field(default="data/ch05_checkpoints.sqlite", min_length=1)

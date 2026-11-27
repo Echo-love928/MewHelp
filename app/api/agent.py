@@ -32,4 +32,5 @@ async def run_agent(req: AgentRequest) -> AgentResponse:
         "tool_calls": state["tool_calls"],
         "tool_results": state["tool_results"],
         "suggested_actions": state["suggested_actions"],
+        "interrupt": result.get("interrupt"),
     })
