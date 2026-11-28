@@ -9,5 +9,7 @@ data/*.sqlite*
 data/.knowledge-write.lock
 log/acceptance/
 log/app.log
+log/mcp-*.log
+log/mcp-*.pid
 data/ch04/reports/.*.lock
 data/ch04/reports/**/.retrieval_checkpoint.json

@@ -33,7 +33,7 @@ let conversationId = Number.isSafeInteger(storedConversation) && storedConversat
 let activeTurn = null;
 let ticketTarget = null;
 let refundTarget = null;
-let orderPicker = null;
+let pendingPicker = null;
 let historyLoad = null;
 let listRequest = 0;
 
@@ -123,7 +123,7 @@ async function loadConversation(cid) {
     }
     const rows = await response.json();
     if (historyLoad !== request || !Array.isArray(rows)) return;
-    disableOrderPicker();
+    disablePendingPicker();
     conversationId = cid;
     localStorage.setItem(conversationKey, String(cid));
     messages.replaceChildren();
@@ -528,10 +528,10 @@ function showReplyError(bubble, message) {
   announcement.textContent = message;
 }
 
-function disableOrderPicker() {
-  if (!orderPicker) return;
-  for (const button of orderPicker.querySelectorAll("button")) button.disabled = true;
-  orderPicker = null;
+function disablePendingPicker() {
+  if (!pendingPicker) return;
+  for (const button of pendingPicker.querySelectorAll("button")) button.disabled = true;
+  pendingPicker = null;
 }
 
 function showOrderPicker(bubble, orders, cid) {
@@ -556,7 +556,7 @@ function showOrderPicker(bubble, orders, cid) {
     details.textContent = `${order.status} · ${currency.format(order.amount)}`;
     button.append(product, id, details);
     button.addEventListener("click", async () => {
-      if (activeTurn || orderPicker !== picker) return;
+      if (activeTurn || pendingPicker !== picker) return;
       const buttons = picker.querySelectorAll("button");
       for (const card of buttons) card.disabled = true;
       button.setAttribute("aria-pressed", "true");
@@ -564,9 +564,9 @@ function showOrderPicker(bubble, orders, cid) {
         conversation_id: cid, user_id: userId, order_id: order.order_id,
       }, "正在查询订单和退款政策。");
       if (completed) {
-        if (orderPicker === picker) orderPicker = null;
+        if (pendingPicker === picker) pendingPicker = null;
         prompt.textContent = `已选订单 ${order.order_id}`;
-      } else if (orderPicker === picker) {
+      } else if (pendingPicker === picker) {
         button.setAttribute("aria-pressed", "false");
         for (const card of buttons) card.disabled = false;
       }
@@ -574,7 +574,54 @@ function showOrderPicker(bubble, orders, cid) {
     picker.append(button);
   }
   bubble.append(picker);
-  orderPicker = picker;
+  pendingPicker = picker;
+}
+
+function showTicketPreview(bubble, preview, cid, interruptId) {
+  bubble.closest(".message").classList.add("has-order-picker");
+  const prompt = bubble.querySelector(".reply-text");
+  prompt.textContent = "工单预览";
+  const card = document.createElement("div");
+  card.className = "ticket-preview";
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", "工单预览");
+  const fields = document.createElement("dl");
+  for (const [label, value] of [["工单类型", preview.ticket_type], ["问题描述", preview.description]]) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    fields.append(term, detail);
+  }
+  const controls = document.createElement("div");
+  controls.className = "order-picker ticket-preview-controls";
+  for (const [label, confirmed] of [["确认提交", true], ["取消", false]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "order-card";
+    button.textContent = label;
+    button.addEventListener("click", async () => {
+      if (activeTurn || pendingPicker !== card) return;
+      const buttons = controls.querySelectorAll("button");
+      for (const control of buttons) control.disabled = true;
+      const completed = await streamReply("/api/actions/resume", {
+        conversation_id: cid, user_id: userId, confirmed, interrupt_id: interruptId,
+      }, confirmed ? "正在提交工单。" : "正在取消工单。");
+      if (pendingPicker !== card) return;
+      if (completed) {
+        pendingPicker = null;
+        prompt.textContent = confirmed ? "工单预览 · 已确认" : "工单预览 · 已取消";
+        input.focus();
+      } else {
+        for (const control of buttons) control.disabled = false;
+        button.focus();
+      }
+    });
+    controls.append(button);
+  }
+  card.append(fields, controls);
+  bubble.append(card);
+  pendingPicker = card;
 }
 
 async function streamReply(url, payload, waitingMessage) {
@@ -591,7 +638,7 @@ async function streamReply(url, payload, waitingMessage) {
   let citations = [];
   let actions = [];
   let replyConversationId = null;
-  let pendingOrders = null;
+  let pending = null;
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -605,9 +652,7 @@ async function streamReply(url, payload, waitingMessage) {
       if (event.event === "tool" && typeof event.name === "string") typewriter.addTool(event.name);
       if (event.event === "citations" && Array.isArray(event.items)) citations = event.items;
       if (event.event === "actions" && Array.isArray(event.items)) actions = event.items;
-      if (event.event === "interrupt" && event.kind === "select_order" && Array.isArray(event.orders)) {
-        pendingOrders = event.orders;
-      }
+      if (event.event === "interrupt") pending = event;
       if ((event.event === "done" || event.event === "interrupt")
         && Number.isSafeInteger(event.conversation_id) && event.conversation_id > 0) {
         conversationId = event.conversation_id;
@@ -620,8 +665,12 @@ async function streamReply(url, payload, waitingMessage) {
       if (replyConversationId === null) throw new Error("回复意外中断，请重试。");
       delete bubble.dataset.state;
       followLatest(() => {
-        if (pendingOrders?.length) {
-          showOrderPicker(bubble, pendingOrders, replyConversationId);
+        if (pending?.kind === "select_order" && pending.orders?.length) {
+          showOrderPicker(bubble, pending.orders, replyConversationId);
+          return;
+        }
+        if (pending?.kind === "confirm_ticket" && pending.preview) {
+          showTicketPreview(bubble, pending.preview, replyConversationId, pending.interrupt_id);
           return;
         }
         if (typewriter.text.trim()) {
@@ -630,7 +679,9 @@ async function streamReply(url, payload, waitingMessage) {
         }
         if (actions.length && replyConversationId) addActions(bubble, actions, replyConversationId);
       });
-      announcement.textContent = pendingOrders?.length ? "请选择订单。" : `小喵：${typewriter.text}`;
+      if (pending?.kind === "select_order") announcement.textContent = "请选择订单。";
+      else if (pending?.kind === "confirm_ticket") announcement.textContent = "请查看工单预览并确认或取消。";
+      else announcement.textContent = `小喵：${typewriter.text}`;
       return true;
     }
   } catch (error) {
@@ -654,7 +705,7 @@ async function submitMessage(event) {
   event.preventDefault();
   const message = input.value.trim();
   if (activeTurn || historyLoad || !message) return;
-  disableOrderPicker();
+  disablePendingPicker();
   input.value = "";
   input.focus();
   shortcuts.hidden = true;
@@ -679,7 +730,7 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   historyLoad?.abort();
   historyLoad = null;
   transcript.removeAttribute("aria-busy");
-  disableOrderPicker();
+  disablePendingPicker();
   conversationId = null;
   localStorage.removeItem(conversationKey);
   messages.replaceChildren();

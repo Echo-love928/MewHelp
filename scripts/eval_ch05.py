@@ -13,7 +13,7 @@ from app.config import settings
 from app.core.prompts import CHITCHAT_REPLY, FALLBACK_REPLY
 from app.db import base, repository
 from app.db.models import LowConfidenceQuestion, Ticket
-from app.tools.business import query_order
+from app.tools.builtin.orders import query_order
 
 
 async def ticket_numbers(cid: int) -> list[str]:
@@ -80,7 +80,8 @@ async def main(url: str, checkpoint_db: str) -> int:
 
             mixed, trace = await agent("先查订单1001金额，再创建咨询工单，描述是想核对账单。")
             assert trace["route"] == "business" and trace["steps"] > 1
-            assert [item["type"] for item in mixed["suggested_actions"]] == ["create_ticket"]
+            assert mixed["interrupt"]["type"] == "confirm_ticket" and not mixed["suggested_actions"]
+            assert mixed["interrupt"]["preview"]["ticket_type"] == "咨询"
             proposals = [call for call in mixed["tool_calls"] if call["name"] == "create_ticket"]
             assert len(proposals) == 1 and await ticket_numbers(mixed["conversation_id"]) == []
             return "投诉两动作、业务工单提议收敛，确认提交后才写工单"

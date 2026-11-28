@@ -1,0 +1,18 @@
+"""复制为 app/tools/builtin/promotions.py 后重启客服服务，可演示自动注册。"""
+from random import Random
+
+from langchain_core.tools import tool
+
+from app.tools import registry
+
+
+@tool
+async def query_promotions(keyword: str) -> dict:
+    """按商品品类查询当前演示优惠活动，例如猫粮优惠。"""
+    rng = Random(f"promo:{keyword}")
+    threshold = rng.randint(99, 299)
+    discount = rng.randint(10, 50)
+    return {"keyword": keyword, "promotions": [f"{keyword}满{threshold}减{discount}"]}
+
+
+registry.register(registry.spec_from_langchain_tool(query_promotions, source="builtin"))

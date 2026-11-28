@@ -19,9 +19,12 @@ def test_state_and_routes():
     mapping = {
         "商品咨询": "knowledge", "退款退货": "refund_flow", "物流": "business",
         "订单": "business", "售后": "refund_flow", "投诉": "escalate",
+        "人工": "business",
         "闲聊": "fallback_script", "其他": "fallback_script",
     }
     assert {intent: route_by_intent({"intent": intent}) for intent in mapping} == mapping
+    assert route_by_intent({"intent": "商品咨询", "resolved_query": "最近猫粮有什么优惠活动"}) == "business"
+    assert route_by_intent({"intent": "商品咨询", "resolved_query": "当前优惠券使用规则"}) == "knowledge"
     assert route_by_intent({"intent": "未知"}) == "business"
     assert should_continue({"messages": [AIMessage("已答完")], "steps": settings.max_agent_steps}) == "stop"
 
@@ -96,7 +99,7 @@ async def test_strong_evidence_is_given_to_agent(monkeypatch, fake_repository):
     assert out["citations"][0]["chunk_id"] == 7
 
 
-async def test_react_uses_previous_tool_result_and_counts_usage(monkeypatch, fake_repository):
+async def test_react_uses_previous_tool_result_and_counts_usage(monkeypatch, fake_repository, mcp_urls):
     import json
 
     def logistics(messages):
@@ -143,20 +146,18 @@ async def test_cumulative_stream_usage_is_only_counted_once(monkeypatch, fake_re
     assert out["trace"]["tokens_used"] == 12
 
 
-async def test_ticket_tool_is_a_proposal(monkeypatch, fake_repository):
+async def test_incomplete_ticket_is_returned_to_model_without_pausing(monkeypatch, fake_repository):
     def close(messages):
         assert isinstance(messages[-1], ToolMessage)
-        assert "尚未创建" in messages[-1].text
-        return AIMessage("可点击按钮创建工单。")
+        assert "参数校验未通过" in messages[-1].text
+        return AIMessage("请描述需要跟进的问题。")
 
     script_model(monkeypatch, AIMessage("", tool_calls=[
-        tool_call("create_ticket", ticket_type="售后", description="猫砂盆损坏"),
+        tool_call("create_ticket", ticket_type="售后", description="   "),
     ]), close)
-    out = await run_graph(monkeypatch, fake_repository, "订单", "为我的订单创建工单")
-    assert out["suggested_actions"] == [{"type": "create_ticket", "draft": {
-        "ticket_type": "售后", "description": "猫砂盆损坏",
-    }}]
-    assert "尚未创建" in out["tool_results"][0]["content"]
+    out = await run_graph(monkeypatch, fake_repository, "人工", "为我的订单创建工单")
+    assert not out["suggested_actions"] and not out.get("__interrupt__")
+    assert out["answer"] == "请描述需要跟进的问题。"
 
 
 async def test_complaint_and_chitchat_exit_without_agent(monkeypatch, fake_repository):

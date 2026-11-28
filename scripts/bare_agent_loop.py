@@ -3,18 +3,19 @@
 import argparse
 import asyncio
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.config import settings
 from app.core.llm import get_chat_model
 from app.core.prompts import AGENT_SYSTEM, FALLBACK_REPLY
 from app.core.rag import format_evidence
-from app.tools.infra import execute_tool_call
-from app.tools.registry import get_all_tools
+from app.tools.engine import execute_tool_call
+from app.tools.registry import get_all_specs
 
 
 async def run_agent(query: str) -> str:
-    model = get_chat_model().bind_tools([tool for tool in get_all_tools() if tool.name != "submit_refund"])
+    specs = {name: spec for name, spec in (await get_all_specs()).items() if name != "submit_refund"}
+    model = get_chat_model().bind_tools([spec.tool for spec in specs.values()])
     messages = [SystemMessage(AGENT_SYSTEM), HumanMessage(query)]
     for step in range(1, settings.max_agent_steps + 1):
         reply = await model.ainvoke(messages)
@@ -27,10 +28,7 @@ async def run_agent(query: str) -> str:
         for call in reply.tool_calls:
             name = call["name"]
             print(f"第 {step} 步调用 {name} {call['args']}")
-            if name == "create_ticket":
-                messages.append(ToolMessage("已提议建工单，请提示用户自行确认。", tool_call_id=call["id"], name=name))
-                continue
-            run = await execute_tool_call(call, conversation_id=0, timeout=75 if name == "query_faq" else 5)
+            run = await execute_tool_call(call, conversation_id=None, specs=specs)
             if run.citations:
                 run.tool_message.content = format_evidence(run.citations)
             messages.append(run.tool_message)

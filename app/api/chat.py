@@ -59,14 +59,13 @@ def graph_event_response(source: AsyncGenerator[dict, None]) -> EventStreamRespo
                     elif kind in ("citations", "actions"):
                         yield _frame({"event": kind, "items": event["items"]})
                     elif kind == "interrupt":
-                        yield _frame({"event": kind, "kind": event["kind"], "orders": event["orders"],
-                                      "conversation_id": event["conversation_id"]}, "interrupt")
+                        yield _frame({"event": kind, **{k: v for k, v in event.items() if k != "type"}}, "interrupt")
                     elif kind == "done":
                         yield _frame({"event": "done", "conversation_id": event["conversation_id"]})
         except runtime.ConversationNotFound:
             yield _frame({"message": "会话不存在，请开始新对话"}, "error")
             return
-        except runtime.InvalidOrderSelection as exc:
+        except runtime.InvalidResumeAction as exc:
             yield _frame({"message": str(exc)}, "error")
             return
         except SQLAlchemyError as exc:

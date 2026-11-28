@@ -5,7 +5,7 @@ from sqlalchemy import (
     BigInteger, Boolean, DateTime, Enum, FetchedValue, ForeignKey, Index, Integer, JSON, String, Text,
     UniqueConstraint, func,
 )
-from sqlalchemy.dialects.mysql import BIGINT
+from sqlalchemy.dialects.mysql import BIGINT, INTEGER, TINYINT
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -151,3 +151,26 @@ class FaithCase(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     resolution: Mapped[str | None] = mapped_column(String(300))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ToolAuditLog(Base):
+    __tablename__ = "tool_audit_logs"
+    __table_args__ = (
+        Index("idx_conversation_id", "conversation_id"),
+        Index("idx_tool_name", "tool_name"),
+        Index("idx_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(BIGINT(unsigned=True), primary_key=True, autoincrement=True)
+    conversation_id: Mapped[int | None] = mapped_column(BIGINT(unsigned=True))
+    tool_call_id: Mapped[str | None] = mapped_column(String(64))
+    tool_name: Mapped[str] = mapped_column(String(128))
+    tool_source: Mapped[str] = mapped_column(Enum("builtin", "mcp"))
+    mcp_server: Mapped[str | None] = mapped_column(String(64))
+    arguments: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    result_summary: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Enum("成功", "失败", "超时", "校验拦下", "权限拒绝"))
+    error_message: Mapped[str | None] = mapped_column(String(512))
+    retry_count: Mapped[int] = mapped_column(TINYINT(unsigned=True), server_default="0")
+    duration_ms: Mapped[int | None] = mapped_column(INTEGER(unsigned=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

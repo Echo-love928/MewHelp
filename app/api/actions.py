@@ -8,7 +8,7 @@ from app.db import repository
 from app.graph import runtime
 from app.schemas.actions import CreateRefundRequest, CreateRefundResponse, ResumeRequest
 from app.schemas.agent import CreateTicketRequest, CreateTicketResponse
-from app.tools.business import create_ticket
+from app.tools.builtin.tickets import write_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -19,7 +19,7 @@ async def submit_ticket(req: CreateTicketRequest) -> CreateTicketResponse:
     try:
         if await repository.get_conversation(req.conversation_id) is None:
             raise HTTPException(status_code=404, detail="会话不存在")
-        result = await create_ticket.ainvoke(req.model_dump())
+        result = await write_ticket(**req.model_dump())
     except SQLAlchemyError as exc:
         logger.warning("工单写入失败（%s）", type(exc).__name__)
         raise HTTPException(status_code=503, detail="暂时无法创建工单，请稍后重试") from exc
@@ -28,7 +28,10 @@ async def submit_ticket(req: CreateTicketRequest) -> CreateTicketResponse:
 
 @router.post("/api/actions/resume", response_class=EventStreamResponse)
 async def resume_action(req: ResumeRequest) -> EventStreamResponse:
-    return graph_event_response(runtime.stream_resume(req.conversation_id, req.order_id, user_id=req.user_id))
+    return graph_event_response(runtime.stream_resume(
+        req.conversation_id, req.order_id, confirmed=req.confirmed, user_id=req.user_id,
+        interrupt_id=req.interrupt_id,
+    ))
 
 
 @router.post("/api/actions/create-refund", response_model=CreateRefundResponse)

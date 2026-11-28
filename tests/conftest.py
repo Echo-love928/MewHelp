@@ -1,4 +1,10 @@
+import json
 import os
+import socket
+import subprocess
+import sys
+import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +21,53 @@ os.environ.update(
     LANGSMITH_TRACING="false",
     LANGCHAIN_TRACING_V2="false",
 )
+
+
+@pytest.fixture
+def start_mcp(tmp_path):
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        def start(module, *, port=None, delay=0):
+            if port is None:
+                with socket.socket() as address:
+                    address.bind(("127.0.0.1", 0))
+                    port = address.getsockname()[1]
+            log_path = tmp_path / f"{module.rsplit('.', 1)[-1]}-{port}.log"
+            log = stack.enter_context(log_path.open("wb"))
+            process = subprocess.Popen(
+                [sys.executable, "-X", "utf8", "-m", module],
+                env={**os.environ, "PORT": str(port), "MOCK_DELAY_SECONDS": str(delay)},
+                stdout=log, stderr=subprocess.STDOUT,
+            )
+
+            def stop():
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+
+            stack.callback(stop)
+            deadline = time.monotonic() + 15
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                        return f"http://127.0.0.1:{port}/mcp", port, stop
+                except OSError:
+                    time.sleep(0.05)
+            raise RuntimeError(f"MCP 启动失败：{log_path.read_text(encoding='utf-8')}")
+
+        yield start
+
+
+@pytest.fixture
+def mcp_urls(start_mcp, monkeypatch):
+    from app.config import settings
+
+    logistics, _, _ = start_mcp("mcp_servers.logistics_server")
+    aftersales, _, _ = start_mcp("mcp_servers.aftersales_server")
+    monkeypatch.setattr(settings, "mcp_logistics_url", logistics)
+    monkeypatch.setattr(settings, "mcp_aftersales_url", aftersales)
+    return logistics, aftersales
 
 
 @pytest.fixture
@@ -48,11 +101,15 @@ def fake_repository(monkeypatch):
     async def update_layer1_from(cid, msg_id):
         conversations[cid].layer1_from_msg_id = msg_id
 
+    async def insert_tool_audit(**kwargs):
+        pass
+
     monkeypatch.setattr(repository, "create_conversation", create_conversation)
     monkeypatch.setattr(repository, "get_conversation", get_conversation)
     monkeypatch.setattr(repository, "append_message", append_message)
     monkeypatch.setattr(repository, "list_messages", list_messages)
     monkeypatch.setattr(repository, "update_layer1_from", update_layer1_from)
+    monkeypatch.setattr(repository, "insert_tool_audit", insert_tool_audit)
     return messages
 
 
@@ -76,7 +133,7 @@ async def test_engine():
     finally:
         await admin.dispose()
 
-    engine = create_async_engine(url, poolclass=NullPool)
+    engine = create_async_engine(url, poolclass=NullPool, json_serializer=partial(json.dumps, ensure_ascii=False))
     try:
         sql_dir = Path(__file__).resolve().parents[1] / "sql"
         async with engine.begin() as connection:
@@ -89,6 +146,7 @@ async def test_engine():
                 await apply_sql_file(connection, sql_dir / "ch07-ddl.sql")
             if "layer1_from_msg_id" not in columns:
                 await apply_sql_file(connection, sql_dir / "ch07-layers.sql")
+            await apply_sql_file(connection, sql_dir / "ch08-ddl.sql")
         yield engine
     finally:
         await engine.dispose()

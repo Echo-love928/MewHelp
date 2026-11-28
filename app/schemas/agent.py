@@ -41,6 +41,12 @@ class CreateTicketResponse(BaseModel):
     status: Literal["待处理"]
 
 
+class TicketConfirmation(BaseModel):
+    type: Literal["confirm_ticket"]
+    preview: TicketDraft
+    interrupt_id: str
+
+
 class TransferHumanAction(BaseModel):
     type: Literal["transfer_human"]
 
@@ -59,4 +65,4 @@ class AgentResponse(BaseModel):
     tool_calls: list[ToolCallView]
     tool_results: list[ToolResultView]
     suggested_actions: list[SuggestedAction] = Field(default_factory=list)
-    interrupt: list[OrderChoice] | None = None
+    interrupt: list[OrderChoice] | TicketConfirmation | None = None

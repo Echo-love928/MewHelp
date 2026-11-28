@@ -10,7 +10,7 @@ from app.core.prompts import INTENT_CLASSIFY_PROMPT
 
 logger = logging.getLogger(__name__)
 
-Intent = Literal["物流", "订单", "商品咨询", "退款退货", "售后", "投诉", "闲聊", "其他"]
+Intent = Literal["物流", "订单", "商品咨询", "退款退货", "售后", "投诉", "人工", "闲聊", "其他"]
 
 
 class IntentResult(TypedDict):

@@ -495,6 +495,27 @@ button:disabled { cursor: default; }
 .order-card:disabled:not([aria-pressed="true"]) { opacity: .65; }
 .order-card span { color: var(--muted); font-size: .85rem; }
 
+.ticket-preview {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+.ticket-preview dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+}
+.ticket-preview dt { color: var(--muted); }
+.ticket-preview dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ticket-preview-controls .order-card { place-items: center; }
+.ticket-preview-controls .order-card:first-child:not(:disabled) { background: var(--apricot); }
+
 @media (max-width: 360px) {
   .order-picker { grid-template-columns: 1fr; }
 }

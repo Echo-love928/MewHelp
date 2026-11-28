@@ -9,7 +9,6 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGenerationChunk
 from langgraph.types import Overwrite, interrupt
-from pydantic import ValidationError
 
 from app.config import settings
 from app.core import coref, intent, memory, query_understanding, retrieval
@@ -22,11 +21,9 @@ from app.core.rag import assess_evidence, citations_for, format_evidence
 from app.db import repository
 from app.graph.routing import confidence_gate, route_by_intent
 from app.graph.state import ConversationState
-from app.schemas.actions import RefundDraft
-from app.schemas.agent import TicketDraft
-from app.tools import business
-from app.tools.infra import ToolRun, execute_tool_call, tool_error
-from app.tools.registry import get_all_tools
+from app.tools import business, registry
+from app.tools.builtin.refunds import submit_refund
+from app.tools.engine import execute_tool_call, validate_args
 
 logger = logging.getLogger("uvicorn.error").getChild(__name__)
 context_logger = logging.getLogger("uvicorn.error.ch07.nodes")
@@ -100,7 +97,7 @@ async def classify_intent(state: ConversationState) -> dict:
     context_logger.info("history_ctx conv=%s node=intent history=%r", state.get("conversation_id"), context)
     result = await intent.classify(state.get("resolved_query") or _user_text(state), context=context)
     label, confidence = result["intent"], result["confidence"]
-    route = route_by_intent({"intent": label})
+    route = route_by_intent({"intent": label, "resolved_query": state.get("resolved_query") or _user_text(state)})
     classification = {"intent": label, "intent_confidence": confidence, "route": route}
     return {**classification, "trace": classification}
 
@@ -279,14 +276,14 @@ async def main_agent(state: ConversationState) -> dict:
     knowledge = state["route"] == "knowledge"
     offered = {action["type"] for action in state.get("suggested_actions", [])}
     if state["route"] == "refund_flow":
-        tools = [business.submit_refund] if state.get("evidence") and "refund_form" not in offered else []
+        tools = [submit_refund] if state.get("evidence") and "refund_form" not in offered else []
     else:
         disabled = {"submit_refund"}
         if knowledge:
             disabled.add("query_faq")
-        if "create_ticket" in offered:
+        if state.get("intent") != "人工" or state.get("trace", {}).get("ticket_reviewed"):
             disabled.add("create_ticket")
-        tools = [tool for tool in get_all_tools() if tool.name not in disabled]
+        tools = [spec.tool for spec in (await registry.get_all_specs()).values() if spec.name not in disabled]
     model = get_chat_model(streaming=True, rag=knowledge, max_tokens=settings.max_output_tokens)
     if tools:
         model = model.bind_tools(tools)
@@ -311,65 +308,67 @@ async def main_agent(state: ConversationState) -> dict:
             "tool_calls": [*previous, *calls], "answer": "" if calls else reply.text, "trace": trace}
 
 
-async def _run_tool(call: ToolCall, state: ConversationState) -> ToolRun:
-    call_id, name = call["id"], call["name"]
-    if call_id in state.get("trace", {}).get("invalid_calls", []):
-        return tool_error(call_id, name, "参数不是有效的 JSON 对象")
-    if state["route"] == "refund_flow":
-        return tool_error(call_id, name, "退款流程已获取订单与政策，仅可提供退款申请表单")
-    if name == "query_faq":
-        if state["route"] == "knowledge":
-            return tool_error(call_id, name, "本轮已提供编号证据，请使用现有证据")
-        return await execute_tool_call(call, state["conversation_id"], timeout=75, max_retries=0)
-    return await execute_tool_call(call, state["conversation_id"])
+def _tool_denial(call: ToolCall, state: ConversationState) -> str | None:
+    name = call["name"]
+    if name == "submit_refund":
+        order_id = call["args"].get("order_id")
+        if (state["route"] != "refund_flow" or not state.get("evidence")
+                or not isinstance(order_id, str) or order_id.strip() != state.get("order_id")):
+            return "仅可为当前已查明政策的订单提供表单"
+    elif state["route"] == "refund_flow":
+        return "退款流程已获取订单与政策，仅可提供退款申请表单"
+    elif name == "create_ticket" and state.get("intent") != "人工":
+        return "用户明确请求建工单或人工跟进后才可发起"
+    elif name == "query_faq" and state["route"] == "knowledge":
+        return "本轮已提供编号证据，请使用现有证据"
+    return None
 
 
 async def agent_tools(state: ConversationState) -> dict:
     reply = state["messages"][-1]
     calls = reply.tool_calls
+    trace = state.get("trace", {})
+    invalid_ids = trace.get("invalid_calls", [])
+    ticket = next((call for call in calls if call["name"] == "create_ticket"), None)
+    ticket_reviewed = bool(trace.get("ticket_reviewed"))
+    confirmed = False
+    reviewed_here = False
+    if ticket and not ticket_reviewed and ticket["id"] not in invalid_ids and not _tool_denial(ticket, state):
+        spec = registry.get_builtin_spec("create_ticket")
+        args = ticket["args"]
+        if spec and validate_args(spec, args) is None:
+            # The node restarts on resume. No tools or audit writes run before the pause.
+            decision = interrupt({
+                "type": "confirm_ticket",
+                "preview": {"ticket_type": args["ticket_type"], "description": args["description"].strip()},
+            })
+            confirmed = isinstance(decision, dict) and decision.get("confirmed") is True
+            reviewed_here = True
+
+    specs = await registry.get_all_specs()
     actions = list(state.get("suggested_actions", []))
     citations = list(state.get("citations", []))
     results = list(state.get("tool_results", []))
-    recorded = set(state.get("trace", {}).get("faq_low_sources", []))
+    recorded = set(trace.get("faq_low_sources", []))
     messages = []
-    business_calls = [call for call in calls if call["name"] not in {"create_ticket", "submit_refund"}]
-    runs = iter(await asyncio.gather(*(_run_tool(call, state) for call in business_calls)))
 
     for call in calls:
-        if call["name"] == "submit_refund":
-            try:
-                draft = RefundDraft.model_validate(call["args"])
-            except ValidationError:
-                run = tool_error(call["id"], call["name"], "请提供有效的订单号")
-            else:
-                if (state["route"] != "refund_flow" or not state.get("evidence")
-                        or draft.order_id != state.get("order_id")):
-                    run = tool_error(call["id"], call["name"], "仅可为当前已查明政策的订单提供表单")
-                else:
-                    if not any(item["type"] == "refund_form" for item in actions):
-                        actions.append({"type": "refund_form", "draft": draft.model_dump()})
-                    suggestion = ToolMessage(
-                        "已提供退款申请表单。请告诉用户可点击填写并提交申请。",
-                        tool_call_id=call["id"], name=call["name"],
-                    )
-                    run = ToolRun(call["id"], call["name"], True, suggestion)
-        elif call["name"] == "create_ticket" and state["route"] == "refund_flow":
-            run = tool_error(call["id"], call["name"], "退款流程仅可提供退款申请表单")
-        elif call["name"] == "create_ticket":
-            try:
-                draft = TicketDraft.model_validate(call["args"])
-            except ValidationError:
-                run = tool_error(call["id"], call["name"], "请提供有效的工单类别和描述")
-            else:
-                if not any(item["type"] == "create_ticket" for item in actions):
-                    actions.append({"type": "create_ticket", "draft": draft.model_dump()})
-                suggestion = ToolMessage(
-                    "已提供建工单按钮。工单尚未创建，请告诉用户可点击按钮并结束本轮。",
-                    tool_call_id=call["id"], name=call["name"],
-                )
-                run = ToolRun(call["id"], call["name"], True, suggestion)
-        else:
-            run = next(runs)
+        deny_note = _tool_denial(call, state)
+        if call["name"] == "create_ticket" and not deny_note:
+            if ticket_reviewed or call is not ticket:
+                deny_note = "一次只处理一个建工单请求，请不要再次发起"
+            elif reviewed_here and not confirmed:
+                deny_note = "用户取消了本次建工单，请不要再发起"
+        run = await execute_tool_call(
+            call, state["conversation_id"], specs,
+            confirmed=confirmed and call is ticket, deny_note=deny_note,
+            invalid_args=call["id"] in invalid_ids,
+            operation_id=f"{reply.id}:{call['id']}" if call is ticket else None,
+        )
+        if call["name"] == "submit_refund" and run.ok:
+            if not any(item["type"] == "refund_form" for item in actions):
+                actions.append(run.result)
+            run.tool_message.content = "已提供退款申请表单。请告诉用户可点击填写并提交申请。"
         if run.citations:
             numbered = [{**item, "n": n} for n, item in enumerate(run.citations, len(citations) + 1)]
             citations.extend(numbered)
@@ -389,7 +388,8 @@ async def agent_tools(state: ConversationState) -> dict:
                         "ok": run.ok, "content": run.tool_message.text})
 
     update = {"messages": messages, "citations": citations, "suggested_actions": actions,
-              "tool_results": results, "trace": {"faq_low_sources": sorted(recorded)}}
+              "tool_results": results, "trace": {"faq_low_sources": sorted(recorded),
+                                                "ticket_reviewed": ticket_reviewed or reviewed_here}}
     if recorded and not citations and not actions and all(result["name"] == "query_faq" for result in results):
         update["trace"]["faq_fallback"] = True
     return update

@@ -4,6 +4,7 @@
 .PHONY: smoke-langgraph demo-ch05 eval-intent eval-ch05
 .PHONY: smoke-interrupt eval-coref eval-expand eval-ch06
 .PHONY: eval-ch07
+.PHONY: mcp-up mcp-down eval-ch08
 
 dev:
 	bash scripts/dev.sh
@@ -98,3 +99,12 @@ eval-ch07:
 
 eval-ch05:
 	uv run --locked python -X utf8 -m scripts.eval_ch05
+
+mcp-up:
+	uv run --locked python -X utf8 -m scripts.mcp_services up
+
+mcp-down:
+	uv run --locked python -X utf8 -m scripts.mcp_services down
+
+eval-ch08:
+	uv run --locked python -X utf8 -m scripts.eval_ch08

@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.mysql import insert
@@ -8,8 +8,30 @@ from app.config import settings
 from app.db import base
 from app.db.models import (
     FAITH_STATUSES, Conversation, ConversationSummary, FaithCase, Faq, KnowledgeChunk, LowConfidenceQuestion, Message,
-    QaExtractionStaging, Ticket,
+    QaExtractionStaging, Ticket, ToolAuditLog,
 )
+
+
+async def insert_tool_audit(
+    conversation_id: int | None,
+    tool_call_id: str | None,
+    tool_name: str,
+    tool_source: str,
+    mcp_server: str | None,
+    arguments: dict | None,
+    result_summary: str | None,
+    status: str,
+    error_message: str | None,
+    retry_count: int,
+    duration_ms: int | None,
+) -> None:
+    async with base.async_session.begin() as session:
+        session.add(ToolAuditLog(
+            conversation_id=conversation_id, tool_call_id=tool_call_id, tool_name=tool_name,
+            tool_source=tool_source, mcp_server=mcp_server, arguments=arguments,
+            result_summary=result_summary, status=status, error_message=error_message,
+            retry_count=retry_count, duration_ms=duration_ms,
+        ))
 
 
 async def insert_low_confidence(conversation_id: int | None, raw_question: str,
@@ -216,15 +238,18 @@ async def search_faq(keyword: str) -> list[Faq]:
         return list(await session.scalars(statement))
 
 
-async def create_ticket(conversation_id: int, description: str, ticket_type: str) -> str:
-    ticket_no = f"T{uuid4().hex[:31]}"
+async def create_ticket(conversation_id: int, description: str, ticket_type: str, *,
+                        tool_call_id: str | None = None) -> str:
+    # A disconnected stream may replay the confirmed node. Use the same ticket number for that call.
+    ticket_id = uuid5(NAMESPACE_URL, f"mewhelp:ticket:{conversation_id}:{tool_call_id}") if tool_call_id else uuid4()
+    ticket_no = f"T{ticket_id.hex[:31]}"
+    values = dict(ticket_no=ticket_no, conversation_id=conversation_id, description=description, ticket_type=ticket_type)
     async with base.async_session.begin() as session:
-        session.add(Ticket(
-            ticket_no=ticket_no,
-            conversation_id=conversation_id,
-            description=description,
-            ticket_type=ticket_type,
-        ))
+        if tool_call_id:
+            statement = insert(Ticket).values(**values)
+            await session.execute(statement.on_duplicate_key_update(ticket_no=Ticket.ticket_no))
+        else:
+            session.add(Ticket(**values))
     return ticket_no
 
 

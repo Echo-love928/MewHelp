@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     summary_model: str = ""
     summary_base_url: str = ""
     summary_api_key: SecretStr | None = None
+    mcp_logistics_url: str = "http://127.0.0.1:8101/mcp"
+    mcp_aftersales_url: str = "http://127.0.0.1:8102/mcp"
+    tool_default_timeout: float = Field(default=5.0, gt=0)
+    mcp_tool_timeout: float = Field(default=10.0, gt=0)
+    tool_max_retries: int = Field(default=2, ge=0, le=255)
+    demo_ticket_delay_seconds: float = Field(default=0.0, ge=0)
     checkpointer_db_path: str = Field(default="data/ch05_checkpoints.sqlite", min_length=1)
     database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp"
     test_database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp_test"

@@ -10,7 +10,7 @@ from app.core import rag, retrieval
 from app.db import repository
 from app.db.models import LowConfidenceQuestion
 from app.main import app
-from app.tools.business import query_faq
+from app.tools.builtin.faq import query_faq
 from scripts.eval_ch04 import evidence_coverage, retrieval_scores
 from scripts.smoke_milvus_bm25 import main as smoke_milvus
 from scripts.validate_eval_ch04 import load_samples, validate

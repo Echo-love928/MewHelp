@@ -5,15 +5,16 @@ from pathlib import Path
 import httpx
 import pytest
 from langchain_core.messages import AIMessage
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.config import settings
 from app.core import summarizer
 from app.db import repository
-from app.db.models import Message, Ticket
+from app.db.models import Message, Ticket, ToolAuditLog
 from app.graph import nodes, runtime
 from app.main import app
-from app.tools.infra import execute_tool_call
+from app.tools.engine import execute_tool_call
+from app.tools.registry import get_builtin_spec
 
 pytestmark = pytest.mark.mysql
 
@@ -58,11 +59,18 @@ async def test_seed_is_idempotent_and_faq_matches_literal_keywords(db_session_fa
 async def test_ticket_uses_system_conversation_without_transferring(db_session_factory):
     cid = await repository.create_conversation("u1")
     other_cid = await repository.create_conversation("u2")
-    run = await execute_tool_call({
+    call = {
         "name": "create_ticket", "id": "call_ticket",
         "args": {"description": "转人工处理破损商品", "ticket_type": "售后", "conversation_id": other_cid},
-    }, cid)
+    }
+    specs = {"create_ticket": get_builtin_spec("create_ticket")}
+    assert (await execute_tool_call(call, cid, specs, confirmed=True)).status == "校验拦下"
+    del call["args"]["conversation_id"]
+    assert (await execute_tool_call(call, cid, specs)).status == "权限拒绝"
+    run = await execute_tool_call(call, cid, specs, confirmed=True)
     assert run.ok
+    replay = await execute_tool_call(call, cid, specs, confirmed=True)
+    assert replay.tool_message.text == run.tool_message.text
 
     number = json.loads(run.tool_message.content)["ticket_no"]
     async with db_session_factory() as session:
@@ -70,11 +78,32 @@ async def test_ticket_uses_system_conversation_without_transferring(db_session_f
         assert ticket.conversation_id == cid
         assert ticket.ticket_type == "售后"
         assert ticket.status == "待处理"
+        rows = (await session.scalars(
+            select(ToolAuditLog).where(ToolAuditLog.tool_call_id == "call_ticket").order_by(ToolAuditLog.id)
+        )).all()
+        assert [row.status for row in rows] == ["校验拦下", "权限拒绝", "成功", "成功"]
+        assert rows[-1].arguments == call["args"] and rows[-1].retry_count == 0
+        assert rows[-1].tool_source == "builtin" and rows[-1].duration_ms >= 0
     assert (await repository.get_conversation(cid)).status == "进行中"
     assert (await repository.get_conversation(other_cid)).status == "进行中"
 
 
-async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, monkeypatch, tmp_path):
+async def test_tool_audit_allows_no_conversation_or_an_unlinked_id(db_session_factory):
+    for cid, status in [(None, "失败"), (2**63, "超时")]:
+        await repository.insert_tool_audit(
+            conversation_id=cid, tool_call_id=None, tool_name="audit_schema_probe", tool_source="mcp",
+            mcp_server="logistics", arguments={"单号": "测试"}, result_summary=None, status=status,
+            error_message="测试错误", retry_count=2, duration_ms=None,
+        )
+    async with db_session_factory() as session:
+        rows = (await session.scalars(
+            select(ToolAuditLog).where(ToolAuditLog.tool_name == "audit_schema_probe").order_by(ToolAuditLog.id)
+        )).all()
+        assert [(row.conversation_id, row.status) for row in rows] == [(None, "失败"), (2**63, "超时")]
+        assert all(row.arguments == {"单号": "测试"} and row.mcp_server == "logistics" for row in rows)
+
+
+async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, monkeypatch, tmp_path, mcp_urls):
     async def classify(_, **kwargs):
         return {"intent": "物流", "confidence": 0.95}
 

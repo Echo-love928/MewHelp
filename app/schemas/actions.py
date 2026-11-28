@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 OrderId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 ConversationId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
@@ -30,8 +30,16 @@ class CreateRefundResponse(BaseModel):
 
 class ResumeRequest(BaseModel):
     conversation_id: ConversationId
-    order_id: OrderId
+    order_id: OrderId | None = None
+    confirmed: bool | None = Field(default=None, strict=True)
+    interrupt_id: str | None = Field(default=None, min_length=1, max_length=128)
     user_id: ActionUserId | None = None
+
+    @model_validator(mode="after")
+    def check_action(self) -> "ResumeRequest":
+        if (self.order_id is None) == (self.confirmed is None):
+            raise ValueError("请提交订单号或工单确认结果，两者只能选一项")
+        return self
 
 
 class OrderChoice(BaseModel):

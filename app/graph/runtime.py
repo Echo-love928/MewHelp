@@ -8,7 +8,7 @@ from weakref import WeakValueDictionary
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command
+from langgraph.types import Command, Interrupt
 
 from app.config import settings
 from app.core import budget, memory, summarizer
@@ -27,7 +27,7 @@ class ConversationNotFound(Exception):
     pass
 
 
-class InvalidOrderSelection(Exception):
+class InvalidResumeAction(Exception):
     pass
 
 
@@ -84,8 +84,9 @@ def _graph_input(
     )
 
 
-def _select_order(interrupts) -> dict | None:
-    return next((item.value for item in interrupts if item.value.get("type") == "select_order"), None)
+def _pending_interrupt(interrupts: tuple[Interrupt, ...]) -> Interrupt | None:
+    return next((item for item in interrupts if isinstance(item.value, dict)
+                 and item.value.get("type") in {"select_order", "confirm_ticket"}), None)
 
 
 @asynccontextmanager
@@ -111,7 +112,9 @@ async def _prepare_turn(user_id: str, message: str, conversation_id: int | None)
 
 
 @asynccontextmanager
-async def _prepare_resume(cid: int, order_id: str, user_id: str | None):
+async def _prepare_resume(
+    cid: int, order_id: str | None, confirmed: bool | None, user_id: str | None, interrupt_id: str | None,
+):
     graph = get_graph()
     async with _turn_locks.setdefault(cid, asyncio.Lock()):
         conversation = await repository.get_conversation(cid)
@@ -119,17 +122,27 @@ async def _prepare_resume(cid: int, order_id: str, user_id: str | None):
             raise ConversationNotFound(cid)
         config = _config(cid)
         snapshot = await graph.aget_state(config)
-        pending = _select_order(snapshot.interrupts)
-        if pending is None:
-            raise InvalidOrderSelection("该会话没有待选订单，请重新发起申请。")
-        if not any(item["order_id"] == order_id for item in pending["orders"]):
-            raise InvalidOrderSelection("请从当前订单列表中选择一笔订单。")
-        yield graph, Command(resume=order_id), config
+        pending = _pending_interrupt(snapshot.interrupts)
+        if pending is None or (interrupt_id is not None and interrupt_id != pending.id):
+            raise InvalidResumeAction("这项操作已失效，请重新发起。")
+        if pending.value["type"] == "select_order":
+            if confirmed is not None or not any(item["order_id"] == order_id for item in pending.value["orders"]):
+                raise InvalidResumeAction("请从当前订单列表中选择一笔订单。")
+            value = order_id
+        else:
+            if order_id is not None or type(confirmed) is not bool:
+                raise InvalidResumeAction("请确认提交或取消当前工单。")
+            value = {"confirmed": confirmed}
+        yield graph, Command(resume=value), config
 
 
 def _turn_result(cid: int, state: dict) -> dict:
-    pending = _select_order(state.get("__interrupt__", ()))
-    return {"conversation_id": cid, "state": state, "interrupt": pending["orders"] if pending else None}
+    pending = _pending_interrupt(state.get("__interrupt__", ()))
+    payload = None
+    if pending:
+        payload = (pending.value["orders"] if pending.value["type"] == "select_order"
+                   else {**pending.value, "interrupt_id": pending.id})
+    return {"conversation_id": cid, "state": state, "interrupt": payload}
 
 
 async def settle_layers(cid: int, state: ConversationState) -> None:
@@ -160,8 +173,11 @@ async def run_turn(user_id: str, message: str, conversation_id: int | None) -> d
         return _turn_result(cid, state)
 
 
-async def resume_turn(cid: int, order_id: str, *, user_id: str | None = None) -> dict:
-    async with _prepare_resume(cid, order_id, user_id) as (graph, command, config):
+async def resume_turn(
+    cid: int, order_id: str | None = None, *, confirmed: bool | None = None,
+    user_id: str | None = None, interrupt_id: str | None = None,
+) -> dict:
+    async with _prepare_resume(cid, order_id, confirmed, user_id, interrupt_id) as (graph, command, config):
         state = await graph.ainvoke(command, config)
         if not state.get("__interrupt__"):
             await settle_layers(cid, state)
@@ -189,7 +205,7 @@ async def _stream_events(graph, graph_input, config, cid: int) -> AsyncGenerator
                 continue
 
             if "__interrupt__" in payload:
-                pending = _select_order(payload["__interrupt__"])
+                pending = _pending_interrupt(payload["__interrupt__"])
                 continue
             for node, update in payload.items():
                 if not isinstance(update, dict):
@@ -214,7 +230,11 @@ async def _stream_events(graph, graph_input, config, cid: int) -> AsyncGenerator
                     actions = update["suggested_actions"]
 
     if pending:
-        yield {"type": "interrupt", "kind": pending["type"], "orders": pending["orders"], "conversation_id": cid}
+        fields = dict(pending.value)
+        kind = fields.pop("type")
+        if kind == "confirm_ticket":
+            fields["interrupt_id"] = pending.id
+        yield {"type": "interrupt", "kind": kind, **fields, "conversation_id": cid}
         return
     await _settle_stream(cid, graph, config)
     if actions:
@@ -229,8 +249,11 @@ async def stream_turn(user_id: str, message: str, conversation_id: int | None) -
                 yield event
 
 
-async def stream_resume(cid: int, order_id: str, *, user_id: str | None = None) -> AsyncGenerator[dict, None]:
-    async with _prepare_resume(cid, order_id, user_id) as (graph, command, config):
+async def stream_resume(
+    cid: int, order_id: str | None = None, *, confirmed: bool | None = None,
+    user_id: str | None = None, interrupt_id: str | None = None,
+) -> AsyncGenerator[dict, None]:
+    async with _prepare_resume(cid, order_id, confirmed, user_id, interrupt_id) as (graph, command, config):
         async with aclosing(_stream_events(graph, command, config, cid)) as events:
             async for event in events:
                 yield event

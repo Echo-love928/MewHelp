@@ -17,6 +17,7 @@ from app.api.jobs import router as jobs_router
 from app.api.kb import router as kb_router
 from app.api.rageval import router as rageval_router
 from app.graph.runtime import graph_lifespan
+from app.tools.registry import builtin_specs
 
 
 class RevalidatingStaticFiles(StaticFiles):
@@ -28,6 +29,7 @@ class RevalidatingStaticFiles(StaticFiles):
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    builtin_specs()
     directory = Path("log")
     directory.mkdir(exist_ok=True)
     logger = logging.getLogger("uvicorn.error.ch07")

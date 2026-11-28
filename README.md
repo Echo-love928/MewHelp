@@ -1,6 +1,6 @@
 # MewHelp 电商客服
 
-Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。LangGraph 先补全会话中的指代，再把八类意图分到政策和商品检索、业务 Agent、投诉、固定话术和退款流程五个出口。订单、商品和物流工具使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
+Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。LangGraph 先补全会话中的指代，再把九类意图分到政策和商品检索、业务 Agent、投诉、固定话术和退款流程五个出口。客服 Agent 使用内置工具和两台 MCP 服务，订单、商品、物流和售后查询使用可复现的模拟数据。政策和公开型号规格由 BGE-M3 和中文 BM25 混合召回，再使用 BGE Reranker 重排。
 
 ## 配置与启动
 
@@ -23,10 +23,13 @@ Python 3.12、FastAPI、LangGraph、LangChain、MySQL 和 Milvus Standalone。La
 ```sh
 docker compose up -d --wait
 uv sync --locked
+uv run --locked python -X utf8 -m scripts.mcp_services up
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 启动应用。
+MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。已有开发库需要应用新增的 `sql/ch08-ddl.sql`。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 一并启动 MCP 服务和客服应用。
+
+审计表迁移、工具扩展和工单验收步骤见[第 8 章运行与验收](dev-notes/ch08.md)。
 
 ## 知识库与 RAG 评估
 
@@ -57,6 +60,8 @@ make judge-check
 
 投诉会显示「转人工」和「建工单」。转人工在浏览器里模拟。建工单时填写反馈类别和描述，提交后显示工单号。也可以直接继续对话。
 
+在对话中明确请求建工单时，小喵会先核对问题，再展示工单类型和描述。点击「确认提交」后会收到工单号，点击「取消」则结束本次建单。
+
 退款或售后咨询缺订单号时，聊天会显示订单卡片。点选后在同一轮继续查订单和政策。符合申请条件时可打开「提交退款工单」，选择退款原因并提交。页面会显示工单号。
 
 [接口文档](http://127.0.0.1:8000/docs)也可在同一服务中查看。
@@ -67,9 +72,11 @@ make judge-check
 
 流式响应发送工具事件 `{"event":"tool","name":"query_logistics"}`、可选的引用事件 `{"event":"citations","items":[…]}`、回答 `{"delta":"…"}`、可选的动作事件 `{"event":"actions","items":[…]}` 和会话事件 `{"event":"done","conversation_id":1}`，最后发送 `data: [DONE]`。发生错误时通过 `event: error` 返回说明。
 
-`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls`、`tool_results`、`suggested_actions` 和 `interrupt`。待选订单时，`interrupt` 包含订单列表，否则为 `null`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
+`POST /api/agent` 接收相同请求体，一次返回 `conversation_id`、`answer`、`tool_calls`、`tool_results`、`suggested_actions` 和 `interrupt`。待选订单时，`interrupt` 是订单列表。待确认工单时，`interrupt` 包含 `type="confirm_ticket"`、`preview` 和 `interrupt_id`。其余情况下为 `null`。工具出错会在对应结果中标记 `ok: false`。会话不存在、上游不可用和数据库不可用分别返回 HTTP 404、502 和 503。
 
 流式聊天待选订单时会发送 `event: interrupt`，载荷含 `kind="select_order"`、`orders` 和 `conversation_id`。向 `POST /api/actions/resume` 提交同一 `conversation_id` 和所选 `order_id` 可续跑，响应沿用聊天 SSE 格式。
+
+待确认工单时，同一事件携带 `kind="confirm_ticket"`、`preview`、`interrupt_id` 和 `conversation_id`。客户端向同一续跑接口提交 `conversation_id`、工单的 `interrupt_id` 和布尔值 `confirmed`，确认和取消都返回 SSE。
 
 `POST /api/actions/create-ticket` 接收 `conversation_id`、`ticket_type` 和 `description`，返回 `ticket_no` 和 `status`。反馈类别为售后、投诉或咨询，工单创建时为待处理。
 
