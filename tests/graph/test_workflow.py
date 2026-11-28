@@ -83,7 +83,8 @@ async def test_strong_evidence_is_given_to_agent(monkeypatch, fake_repository):
         return None, None
 
     def answer(messages):
-        assert "[1]" in messages[0].text and "每袋五千克" in messages[0].text
+        assert messages[0].type == "system" and messages[0].text == nodes.AGENT_SYSTEM
+        assert messages[-1].type == "human" and "[1]" in messages[-1].text and "每袋五千克" in messages[-1].text
         return AIMessage("这款猫粮每袋五千克。[1]")
 
     monkeypatch.setattr(nodes.retrieval, "search_knowledge", search)

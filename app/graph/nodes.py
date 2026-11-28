@@ -12,9 +12,8 @@ from langgraph.types import Overwrite, interrupt
 from pydantic import ValidationError
 
 from app.config import settings
-from app.core import coref, intent, query_understanding, retrieval
+from app.core import coref, intent, memory, query_understanding, retrieval
 from app.core.llm import get_chat_model
-from app.core.memory import trim_history
 from app.core.prompts import (
     AGENT_SYSTEM, CHITCHAT_REPLY, COMPLAINT_REPLY, FALLBACK_REPLY, OTHER_REPLY,
     REFUND_JUDGE_HINT, STEP_LIMIT_REPLY,
@@ -30,6 +29,7 @@ from app.tools.infra import ToolRun, execute_tool_call, tool_error
 from app.tools.registry import get_all_tools
 
 logger = logging.getLogger("uvicorn.error").getChild(__name__)
+context_logger = logging.getLogger("uvicorn.error.ch07.nodes")
 
 
 class _LatestUsage(BaseCallbackHandler):
@@ -58,23 +58,47 @@ def _visible_history(messages: list[AnyMessage]) -> list[AnyMessage]:
             or (isinstance(msg, AIMessage) and not msg.tool_calls and msg.text)]
 
 
-def _recent_history(previous: list[AnyMessage]) -> list[AnyMessage]:
-    return trim_history(_visible_history(previous)[-8:], settings.token_budget // 2)
+def _history_window(state: ConversationState) -> tuple[list[AnyMessage], list[AnyMessage]]:
+    previous, current = _split_turn(state)
+    # Reserve the current turn separately so ReAct steps never move the history boundary.
+    window = memory.build_window(
+        [*previous, current[0]], state.get("summary_upto_msg_id", 0), state.get("layer1_from_msg_id", 0),
+        max_tokens=memory.window_budget() + memory.count_tokens(current[:1]),
+    )
+    return window[:-1], current
+
+
+def _recent_history(state: ConversationState, limit: int = 6) -> list[AnyMessage]:
+    previous, _ = _history_window(state)
+    return _visible_history(previous)[-limit:]
+
+
+def _history_text(state: ConversationState, max_turns: int = 6) -> str:
+    lines = [memory.summary_line(state.get("summary", ""))]
+    lines.extend(f"{msg.type}: {msg.text}" for msg in _recent_history(state, max_turns))
+    return "\n".join(filter(None, lines))
 
 
 async def resolve_reference(state: ConversationState) -> dict:
-    previous, current = _split_turn(state)
-    query = current[0].text
-    resolved = await coref.resolve(query, _recent_history(previous))
+    query = _user_text(state)
+    history = _recent_history(state)
+    if line := memory.summary_line(state.get("summary", "")):
+        history.insert(0, HumanMessage(line))
+    elif history and not isinstance(history[0], HumanMessage):
+        start = next((i for i, message in enumerate(history) if isinstance(message, HumanMessage)), len(history))
+        history = history[start:]
+    context_logger.info("history_ctx conv=%s node=coref history=%r",
+                        state.get("conversation_id"), [(msg.type, msg.text) for msg in history])
+    resolved = await coref.resolve(query, history)
     return {"resolved_query": resolved,
             "trace": Overwrite({"coref": "passthrough" if resolved == query else "rewritten",
                                 "resolved_query": resolved})}
 
 
 async def classify_intent(state: ConversationState) -> dict:
-    previous, current = _split_turn(state)
-    context = "\n".join(f"{msg.type}: {msg.text}" for msg in _recent_history(previous))
-    result = await intent.classify(state.get("resolved_query") or current[0].text, context=context)
+    context = _history_text(state)
+    context_logger.info("history_ctx conv=%s node=intent history=%r", state.get("conversation_id"), context)
+    result = await intent.classify(state.get("resolved_query") or _user_text(state), context=context)
     label, confidence = result["intent"], result["confidence"]
     route = route_by_intent({"intent": label})
     classification = {"intent": label, "intent_confidence": confidence, "route": route}
@@ -112,12 +136,13 @@ async def fetch_order(state: ConversationState) -> dict:
 
     # A rewrite may recover an earlier order number, but it cannot introduce one.
     if state.get("messages"):
-        previous, current = _split_turn(state)
-        explicit = _order_ids(current[0].text)
+        explicit = _order_ids(_user_text(state))
         if explicit:
             candidates = explicit
         else:
-            known = {order_id for msg in _recent_history(previous) for order_id in _order_ids(msg.text)}
+            known = _order_ids(state.get("summary", ""))
+            for msg in _recent_history(state):
+                known.update(_order_ids(msg.text))
             candidates &= known
 
     if len(candidates) == 1:
@@ -178,18 +203,58 @@ async def fallback_reply(state: ConversationState) -> dict:
     return {**_reply(text), "trace": {"fallback": True}}
 
 
-def _agent_messages(state: ConversationState) -> list[AnyMessage]:
-    previous, current = _split_turn(state)
-    system = AGENT_SYSTEM
+def _turn_context(state: ConversationState) -> str:
+    parts = []
+    if summary := memory.summary_system(state.get("summary", "")):
+        parts.append(summary.content)
+    if (query := state.get("resolved_query")) and query != _user_text(state):
+        parts.append(f"本轮问句补全：{query}")
     if state["route"] == "refund_flow":
         order_data = json.dumps(state["order_data"], ensure_ascii=False)
         evidence = state.get("evidence") or "无可用政策证据"
-        system = f"{REFUND_JUDGE_HINT}\n\n订单数据：{order_data}\n\n政策证据：\n{evidence}"
+        parts.append(f"{REFUND_JUDGE_HINT}\n\n订单数据：{order_data}\n\n政策证据：\n{evidence}")
     elif evidence := state.get("evidence"):
-        system += "\n\n本轮已完成知识检索。请使用以下编号证据，勿再调用 query_faq。可按需查业务数据。\n" + evidence
-    question = [HumanMessage(state.get("resolved_query") or current[0].text)]
-    history = trim_history(_visible_history(previous) + question, settings.token_budget)
-    return [SystemMessage(system), *(history or question), *current[1:]]
+        parts.append("本轮已完成知识检索。请使用以下编号证据，勿再调用 query_faq。可按需查业务数据。\n" + evidence)
+    return "\n\n".join(parts)
+
+
+def _complete_tool_history(messages: list[AnyMessage]) -> list[AnyMessage]:
+    history = []
+    pending = None
+    expected = set()
+    results = {}
+    for message in messages:
+        if isinstance(message, ToolMessage):
+            if pending is not None and message.tool_call_id in expected:
+                results[message.tool_call_id] = message
+                if results.keys() == expected:
+                    history.extend([pending, *results.values()])
+                    pending = None
+            continue
+        pending = None
+        if isinstance(message, AIMessage) and message.tool_calls:
+            pending = message
+            expected = {call["id"] for call in message.tool_calls}
+            results = {}
+        elif not isinstance(message, SystemMessage):
+            history.append(message)
+    return history
+
+
+def _agent_messages(state: ConversationState) -> list[AnyMessage]:
+    previous, current = _history_window(state)
+    messages = [SystemMessage(AGENT_SYSTEM), *_complete_tool_history(previous), current[0]]
+    if turn_context := _turn_context(state):
+        messages.append(HumanMessage(turn_context))
+    return [*messages, *current[1:]]
+
+
+def _log_model_context(state: ConversationState, messages: list[AnyMessage]) -> None:
+    if context_logger.isEnabledFor(logging.INFO):
+        context_logger.info("model_ctx conv=%s step=%s summary=%r window_count=%s tokens=%s window=%r",
+                            state.get("conversation_id"), state.get("steps", 0) + 1,
+                            state.get("summary", ""), len(messages) - 1, memory.count_tokens(messages),
+                            [(msg.type, msg.text[:40]) for msg in messages[1:]])
 
 
 def _normalize_calls(reply: AIMessage, previous: list[ToolCall]) -> tuple[list[ToolCall], list[str]]:
@@ -222,11 +287,13 @@ async def main_agent(state: ConversationState) -> dict:
         if "create_ticket" in offered:
             disabled.add("create_ticket")
         tools = [tool for tool in get_all_tools() if tool.name not in disabled]
-    model = get_chat_model(streaming=True, rag=knowledge)
+    model = get_chat_model(streaming=True, rag=knowledge, max_tokens=settings.max_output_tokens)
     if tools:
         model = model.bind_tools(tools)
     usage = _LatestUsage()
-    reply: AIMessage = await model.ainvoke(_agent_messages(state), config={"callbacks": [usage]})
+    messages = _agent_messages(state)
+    _log_model_context(state, messages)
+    reply: AIMessage = await model.ainvoke(messages, config={"callbacks": [usage]})
     if usage.latest:
         reply = reply.model_copy(update={"usage_metadata": usage.latest})
     calls, invalid_ids = _normalize_calls(reply, previous)
@@ -313,7 +380,11 @@ async def agent_tools(state: ConversationState) -> dict:
                 state["conversation_id"], _user_text(state), source, run.low_confidence_reason,
             )
             recorded.add(source)
-        messages.append(run.tool_message)
+        tool_message = run.tool_message
+        if memory.chars_to_tokens(tool_message.text) > settings.tool_result_max_tokens:
+            limit = int(settings.tool_result_max_tokens * settings.zh_chars_per_token)
+            tool_message = tool_message.model_copy(update={"content": tool_message.text[:limit]})
+        messages.append(tool_message)
         results.append({"tool_call_id": run.tool_call_id, "name": run.name,
                         "ok": run.ok, "content": run.tool_message.text})
 
@@ -325,7 +396,10 @@ async def agent_tools(state: ConversationState) -> dict:
 
 
 async def log_node(state: ConversationState) -> dict:
-    await repository.append_message(state["conversation_id"], "assistant", content=state["answer"])
+    msg_id = await repository.append_message(state["conversation_id"], "assistant", content=state["answer"])
     logger.info("ch06 turn conv=%s intent=%s route=%s trace=%s", state["conversation_id"], state["intent"],
                 state["route"], state.get("trace", {}))
-    return {}
+    last = state["messages"][-1]
+    return {"messages": [last.model_copy(update={
+        "response_metadata": {**last.response_metadata, "db_msg_id": msg_id},
+    })]}

@@ -21,6 +21,25 @@ class Settings(BaseSettings):
     intent_conf_threshold: float = Field(default=0.75, ge=0, le=1)
     token_budget: int = Field(default=2000, gt=0)
     max_agent_steps: int = Field(default=6, gt=0)
+    model_context_window: int = Field(default=0, ge=0)
+    context_budget_turns: int = Field(default=20, gt=0)
+    max_user_input_tokens: int = Field(default=2000, gt=0)
+    max_output_tokens: int = Field(default=10000, gt=0)
+    system_prompt_tokens: int = Field(default=700, ge=0)
+    evidence_tokens_per_chunk: int = Field(default=160, gt=0)
+    layer1_ratio: float = Field(default=0.7, gt=0, lt=1)
+    layer2_reply_keep_chars: int = Field(default=60, gt=0)
+    layer2_tool_keep_tokens: int = Field(default=200, ge=0)
+    tool_result_max_tokens: int = Field(default=3000, gt=0)
+    agent_step_ai_tokens: int = Field(default=500, ge=0)
+    summary_inject_segments: int = Field(default=3, gt=0)
+    summary_tokens_per_segment: int = Field(default=250, gt=0)
+    budget_safety_margin: int = Field(default=1000, ge=0)
+    zh_chars_per_token: float = Field(default=1.2, gt=0)
+    context_window_max_tokens: int = Field(default=0, ge=0)
+    summary_model: str = ""
+    summary_base_url: str = ""
+    summary_api_key: SecretStr | None = None
     checkpointer_db_path: str = Field(default="data/ch05_checkpoints.sqlite", min_length=1)
     database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp"
     test_database_url: str = "mysql+asyncmy://root:root@localhost:3306/mewhelp_test"

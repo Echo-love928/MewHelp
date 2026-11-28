@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from app.api.actions import router as actions_router
 from app.api.agent import router as agent_router
 from app.api.admin import router as admin_router
 from app.api.chat import router as chat_router
+from app.api.conversations import router as conversations_router
 from app.api.extract import router as extract_router
 from app.api.jobs import router as jobs_router
 from app.api.kb import router as kb_router
@@ -26,12 +28,26 @@ class RevalidatingStaticFiles(StaticFiles):
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    async with graph_lifespan():
-        yield
+    directory = Path("log")
+    directory.mkdir(exist_ok=True)
+    logger = logging.getLogger("uvicorn.error.ch07")
+    previous_level = logger.level
+    handler = logging.FileHandler(directory / "app.log", encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        async with graph_lifespan():
+            yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        handler.close()
 
 
 app = FastAPI(title="MewHelp", version="0.1.0", lifespan=lifespan)
 app.include_router(chat_router)
+app.include_router(conversations_router)
 app.include_router(agent_router)
 app.include_router(actions_router)
 app.include_router(extract_router)

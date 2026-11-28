@@ -8,5 +8,6 @@ data/*.db*
 data/*.sqlite*
 data/.knowledge-write.lock
 log/acceptance/
+log/app.log
 data/ch04/reports/.*.lock
 data/ch04/reports/**/.retrieval_checkpoint.json

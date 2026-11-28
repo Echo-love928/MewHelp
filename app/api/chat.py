@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import Receive, Scope, Send
 
 from app.config import settings
-from app.core.memory import trim_history
+from app.core.memory import count_tokens, trim_history
 from app.graph import runtime
 from app.schemas.chat import ChatRequest
 
@@ -35,7 +35,9 @@ class EventStreamResponse(StreamingResponse):
 
 
 def validate_token_budget(message: str) -> None:
-    if not trim_history([HumanMessage(message)], max_tokens=settings.token_budget):
+    messages = [HumanMessage(message)]
+    if (count_tokens(messages) > settings.max_user_input_tokens
+            or not trim_history(messages, max_tokens=settings.token_budget)):
         raise HTTPException(status_code=422, detail="本轮消息超过 token 预算，请缩短后重试")
 
 

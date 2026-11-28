@@ -5,6 +5,8 @@ const transcript = document.querySelector("#transcript");
 const messages = document.querySelector("#messages");
 const shortcuts = document.querySelector("#shortcuts");
 const announcement = document.querySelector("#announcement");
+const conversations = document.querySelector("#conversations");
+const conversationsEmpty = document.querySelector("#conversations-empty");
 const citationDialog = document.querySelector("#citation-dialog");
 const ticketDialog = document.querySelector("#ticket-dialog");
 const ticketForm = document.querySelector("#ticket-form");
@@ -32,6 +34,8 @@ let activeTurn = null;
 let ticketTarget = null;
 let refundTarget = null;
 let orderPicker = null;
+let historyLoad = null;
+let listRequest = 0;
 
 function createUserId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -39,8 +43,113 @@ function createUserId() {
 }
 
 function syncComposer() {
-  send.disabled = activeTurn !== null || !input.value.trim();
+  send.disabled = activeTurn !== null || historyLoad !== null || !input.value.trim();
   send.textContent = activeTurn ? "回复中…" : "发送";
+}
+
+function markActiveConversation() {
+  for (const button of conversations.querySelectorAll("button")) {
+    if (Number(button.dataset.conversationId) === conversationId) {
+      button.setAttribute("aria-current", "true");
+    } else {
+      button.removeAttribute("aria-current");
+    }
+    button.disabled = activeTurn !== null;
+  }
+}
+
+async function refreshConversations() {
+  const request = ++listRequest;
+  try {
+    const response = await fetch(`/api/conversations?user_id=${encodeURIComponent(userId)}`);
+    if (!response.ok) return;
+    const items = await response.json();
+    if (request !== listRequest || !Array.isArray(items)) return;
+
+    const focusedId = conversations.contains(document.activeElement) ? document.activeElement.dataset.conversationId : null;
+    const list = document.createDocumentFragment();
+    for (const item of items) {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-entry";
+      button.dataset.conversationId = item.id;
+      const preview = document.createElement("span");
+      preview.textContent = item.preview || "空白对话";
+      button.title = preview.textContent;
+      button.append(preview);
+      if (item.has_summary) {
+        const badge = document.createElement("span");
+        badge.className = "conversation-summary";
+        badge.textContent = "已摘要";
+        button.append(badge);
+      }
+      button.addEventListener("click", () => {
+        if (!activeTurn && item.id !== conversationId) void loadConversation(item.id);
+      });
+      row.append(button);
+      list.append(row);
+    }
+    conversations.replaceChildren(list);
+    conversationsEmpty.hidden = items.length > 0;
+    markActiveConversation();
+    if (focusedId) {
+      const button = [...conversations.querySelectorAll("button")].find((node) => node.dataset.conversationId === focusedId);
+      button?.focus();
+    }
+  } catch {
+    // Conversation navigation is optional for the chat flow.
+  }
+}
+
+async function loadConversation(cid) {
+  historyLoad?.abort();
+  const request = new AbortController();
+  historyLoad = request;
+  transcript.setAttribute("aria-busy", "true");
+  syncComposer();
+  try {
+    const response = await fetch(
+      `/api/conversations/${cid}/messages?user_id=${encodeURIComponent(userId)}`,
+      { signal: request.signal },
+    );
+    if (!response.ok) {
+      if (response.status === 404 && historyLoad === request && conversationId === cid) {
+        conversationId = null;
+        localStorage.removeItem(conversationKey);
+        markActiveConversation();
+      }
+      return;
+    }
+    const rows = await response.json();
+    if (historyLoad !== request || !Array.isArray(rows)) return;
+    disableOrderPicker();
+    conversationId = cid;
+    localStorage.setItem(conversationKey, String(cid));
+    messages.replaceChildren();
+    messages.hidden = rows.length === 0;
+    shortcuts.hidden = rows.length > 0;
+    for (const row of rows) {
+      const bubble = addMessage(row.role, row.content);
+      if (row.role === "assistant") {
+        const body = document.createElement("div");
+        body.className = "reply-text";
+        body.append(renderMarkdown(row.content));
+        bubble.replaceChildren(body);
+      }
+    }
+    transcript.scrollTop = transcript.scrollHeight;
+    markActiveConversation();
+    announcement.textContent = "已载入会话记录。";
+  } catch {
+    // Keep the current conversation and its composer usable on history failures.
+  } finally {
+    if (historyLoad === request) {
+      historyLoad = null;
+      transcript.removeAttribute("aria-busy");
+      syncComposer();
+    }
+  }
 }
 
 function addMessage(role, text) {
@@ -472,6 +581,7 @@ async function streamReply(url, payload, waitingMessage) {
   const turn = new AbortController();
   activeTurn = turn;
   syncComposer();
+  markActiveConversation();
   const bubble = addMessage("assistant", "");
   bubble.dataset.state = "waiting";
   transcript.scrollTop = transcript.scrollHeight;
@@ -533,6 +643,8 @@ async function streamReply(url, payload, waitingMessage) {
     if (activeTurn === turn) {
       activeTurn = null;
       syncComposer();
+      markActiveConversation();
+      void refreshConversations();
     }
   }
   return false;
@@ -541,7 +653,7 @@ async function streamReply(url, payload, waitingMessage) {
 async function submitMessage(event) {
   event.preventDefault();
   const message = input.value.trim();
-  if (activeTurn || !message) return;
+  if (activeTurn || historyLoad || !message) return;
   disableOrderPicker();
   input.value = "";
   input.focus();
@@ -564,6 +676,9 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   const previousTurn = activeTurn;
   activeTurn = null;
   previousTurn?.abort();
+  historyLoad?.abort();
+  historyLoad = null;
+  transcript.removeAttribute("aria-busy");
   disableOrderPicker();
   conversationId = null;
   localStorage.removeItem(conversationKey);
@@ -573,6 +688,8 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   input.value = "";
   announcement.textContent = "新对话已开始。";
   syncComposer();
+  markActiveConversation();
+  void refreshConversations();
   input.focus();
 });
 
@@ -583,3 +700,6 @@ document.querySelectorAll("[data-question]").forEach((shortcut) => {
     input.focus();
   });
 });
+
+void refreshConversations();
+if (conversationId !== null) void loadConversation(conversationId);

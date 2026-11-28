@@ -3,6 +3,7 @@
 .PHONY: milvus-up milvus-down smoke-rag rag-init eval-rag eval-check judge-check
 .PHONY: smoke-langgraph demo-ch05 eval-intent eval-ch05
 .PHONY: smoke-interrupt eval-coref eval-expand eval-ch06
+.PHONY: eval-ch07
 
 dev:
 	bash scripts/dev.sh
@@ -91,6 +92,9 @@ eval-expand:
 
 eval-ch06:
 	uv run --locked python -X utf8 -m scripts.eval_ch06
+
+eval-ch07:
+	uv run --locked python -X utf8 -m scripts.eval_ch07
 
 eval-ch05:
 	uv run --locked python -X utf8 -m scripts.eval_ch05

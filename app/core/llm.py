@@ -7,10 +7,15 @@ from app.config import settings
 
 def get_chat_model(
     streaming: bool = False, temperature: float = 0.3, *, rag: bool = False, model: str | None = None,
+    summary: bool = False, max_tokens: int | None = None,
 ) -> ChatOpenAI:
     siliconflow_rag = rag and settings.rag_chat_base_url.rstrip("/") == "https://api.siliconflow.cn/v1"
     key = settings.chat_api_key
+    base_url = settings.chat_base_url
+    model_name = settings.chat_model
     if rag:
+        base_url = settings.rag_chat_base_url
+        model_name = settings.rag_chat_model
         key = settings.rag_chat_api_key
         if not key and siliconflow_rag:
             key = settings.siliconflow_api_key or settings.embed_api_key
@@ -18,10 +23,15 @@ def get_chat_model(
             key = settings.chat_api_key
         if not key:
             raise RuntimeError("请配置 RAG_CHAT_API_KEY")
+    elif summary:
+        key = settings.summary_api_key or key
+        base_url = settings.summary_base_url or base_url
+        model_name = settings.summary_model or model_name
     return ChatOpenAI(
-        model=model or (settings.rag_chat_model if rag else settings.chat_model),
-        base_url=settings.rag_chat_base_url if rag else settings.chat_base_url,
+        model=model or model_name,
+        base_url=base_url,
         api_key=key,
+        max_tokens=max_tokens,
         streaming=streaming,
         stream_usage=streaming,
         use_responses_api=False,

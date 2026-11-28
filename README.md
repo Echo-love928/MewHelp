@@ -138,3 +138,19 @@ make eval-ch06
 ```
 
 `make eval-ch06` 需要运行中的应用、配置好的模型上游和已导入政策的 Milvus。使用自定义端口或检查点时，通过 `uv run --locked python -X utf8 -m scripts.eval_ch06 --base-url ... --checkpoint-db ...` 指定。会话日志中的 `coref`、`resolved_query`、`route` 和 `retrieve_policy` 对应改写、路由和证据检索。
+
+### Ch07 会话上下文管理
+
+新建 MySQL 数据卷会自动安装会话字段与摘要表。复用上一章的开发库时，按顺序执行一次迁移。
+
+```sh
+docker compose exec -T mysql mysql -uroot -proot --default-character-set=utf8mb4 mewhelp -e 'source /docker-entrypoint-initdb.d/ch07-ddl.sql'
+docker compose exec -T mysql mysql -uroot -proot --default-character-set=utf8mb4 mewhelp -e 'source /docker-entrypoint-initdb.d/ch07-layers.sql'
+make eval-ch07
+```
+
+用 `docker compose port mysql 3306` 查看宿主机映射端口，启动应用和运行测试时为 `DATABASE_URL`、`TEST_DATABASE_URL` 使用该端口。
+
+在网页打开多个会话，切换并核对历史原文。手动长对话验收时，可先用默认配置，再临时设置 `CONTEXT_WINDOW_MAX_TOKENS=1800` 重启服务，观察长对话的分层和摘要。先提到一个订单号，继续交流 20 轮以上，再问「最开始那个订单后来怎么说」。在 `log/app.log` 查看 `model_ctx`、`history_ctx`、`层1 降级`、`summary trigger` 和 `summary done`。
+
+会话历史接口 `GET /api/conversations/{id}/messages?user_id=...` 使用聊天页面的用户标识校验会话归属。

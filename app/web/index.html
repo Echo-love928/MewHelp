@@ -6,12 +6,17 @@
     <meta name="theme-color" content="#f9dfb5">
     <title>小喵臻选 · 智能客服</title>
     <link rel="stylesheet" href="/static/theme.css">
-    <link rel="stylesheet" href="/static/chat.css?v=8">
+    <link rel="stylesheet" href="/static/chat.css?v=9">
     <script src="/static/markdown.js?v=2" defer></script>
-    <script src="/static/chat.js?v=7" defer></script>
+    <script src="/static/chat.js?v=8" defer></script>
   </head>
   <body>
     <main class="workspace" aria-labelledby="chat-title">
+      <aside class="conversation-sidebar" aria-labelledby="conversations-title">
+        <h2 id="conversations-title">会话记录</h2>
+        <p id="conversations-empty" hidden>暂无会话</p>
+        <ul id="conversations" class="conversations"></ul>
+      </aside>
       <header class="chat-header">
         <span class="avatar" aria-hidden="true"><span class="cat-mark"></span></span>
         <div class="chat-heading">

@@ -10,6 +10,7 @@ os.environ.update(
     CHAT_BASE_URL="https://model.example/v1",
     CHAT_MODEL="offline-test-model",
     CHAT_API_KEY="offline-test-key",
+    MODEL_CONTEXT_WINDOW="128000",
     TOKEN_BUDGET="2000",
     LANGSMITH_TRACING="false",
     LANGCHAIN_TRACING_V2="false",
@@ -25,7 +26,9 @@ def fake_repository(monkeypatch):
 
     async def create_conversation(user_id):
         cid = len(conversations) + 1
-        conversations[cid] = SimpleNamespace(user_id=user_id)
+        conversations[cid] = SimpleNamespace(
+            user_id=user_id, summary=None, summary_upto_msg_id=None, layer1_from_msg_id=None,
+        )
         messages[cid] = []
         return cid
 
@@ -33,23 +36,29 @@ def fake_repository(monkeypatch):
         return conversations.get(cid)
 
     async def append_message(cid, role, content=None, tool_calls=None, tool_call_id=None):
+        msg_id = sum(map(len, messages.values())) + 1
         messages[cid].append(SimpleNamespace(
-            role=role, content=content, tool_calls=tool_calls, tool_call_id=tool_call_id
+            id=msg_id, role=role, content=content, tool_calls=tool_calls, tool_call_id=tool_call_id,
         ))
-        return len(messages[cid])
+        return msg_id
 
     async def list_messages(cid):
         return list(messages[cid])
+
+    async def update_layer1_from(cid, msg_id):
+        conversations[cid].layer1_from_msg_id = msg_id
 
     monkeypatch.setattr(repository, "create_conversation", create_conversation)
     monkeypatch.setattr(repository, "get_conversation", get_conversation)
     monkeypatch.setattr(repository, "append_message", append_message)
     monkeypatch.setattr(repository, "list_messages", list_messages)
+    monkeypatch.setattr(repository, "update_layer1_from", update_layer1_from)
     return messages
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def test_engine():
+    from sqlalchemy import inspect
     from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
@@ -73,6 +82,13 @@ async def test_engine():
         async with engine.begin() as connection:
             for filename in ("ch02-ddl.sql", "ch03-ddl.sql", "ch04-ddl.sql", "ch06-ticket-type.sql"):
                 await apply_sql_file(connection, sql_dir / filename)
+            columns = await connection.run_sync(
+                lambda conn: {column["name"] for column in inspect(conn).get_columns("conversations")}
+            )
+            if "summary_upto_msg_id" not in columns:
+                await apply_sql_file(connection, sql_dir / "ch07-ddl.sql")
+            if "layer1_from_msg_id" not in columns:
+                await apply_sql_file(connection, sql_dir / "ch07-layers.sql")
         yield engine
     finally:
         await engine.dispose()

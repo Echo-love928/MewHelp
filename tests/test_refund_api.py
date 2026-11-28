@@ -51,7 +51,9 @@ async def test_refund_api_runs_pause_resume_and_creates_ticket(monkeypatch, fake
             return self
 
         async def ainvoke(self, messages, **kwargs):
-            assert "1001" in messages[0].text and "[1]" in messages[0].text
+            assert messages[0].type == "system" and "1001" not in messages[0].text
+            context = messages[2]
+            assert context.type == "human" and "1001" in context.text and "[1]" in context.text
             if messages[-1].type == "tool":
                 return AIMessage("可提交退款申请。[1]")
             return AIMessage("", tool_calls=[{"id": "refund", "name": "submit_refund", "args": {"order_id": "1001"}}])

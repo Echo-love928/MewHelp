@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
@@ -10,12 +11,14 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from app.config import settings
+from app.core import budget, memory, summarizer
 from app.db import repository
 from app.graph.build import build_graph
 from app.graph.state import ConversationState
 
 _graph: CompiledStateGraph | None = None
 _turn_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+logger = logging.getLogger("uvicorn.error.ch07.runtime")
 REPLY_NODES = {"script_reply", "complaint_reply", "fallback_reply"}
 ACTION_TOOLS = {"create_ticket", "submit_refund"}
 
@@ -31,6 +34,9 @@ class InvalidOrderSelection(Exception):
 @asynccontextmanager
 async def graph_lifespan():
     global _graph
+    context_budget = budget.compute()
+    level = logging.INFO if context_budget.healthy else logging.WARNING
+    logger.log(level, "context budget %s", budget.describe(context_budget))
     path = settings.checkpointer_db_path
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -40,6 +46,7 @@ async def graph_lifespan():
         try:
             yield
         finally:
+            await summarizer.cancel_pending_summaries()
             _graph = None
 
 
@@ -53,9 +60,9 @@ async def _history_from_mysql(conversation_id: int) -> list[HumanMessage | AIMes
     messages = []
     for row in await repository.list_messages(conversation_id):
         if row.role == "user" and row.content:
-            messages.append(HumanMessage(row.content))
+            messages.append(HumanMessage(row.content, id=f"db-{row.id}"))
         elif row.role == "assistant" and row.content and not row.tool_calls:
-            messages.append(AIMessage(row.content))
+            messages.append(AIMessage(row.content, response_metadata={"db_msg_id": row.id}))
     return messages
 
 
@@ -63,9 +70,13 @@ def _config(cid: int) -> dict:
     return {"configurable": {"thread_id": str(cid)}, "recursion_limit": 2 * settings.max_agent_steps + 10}
 
 
-def _graph_input(cid: int, user_id: str, message: str, history: list) -> ConversationState:
+def _graph_input(
+    cid: int, user_id: str, message: str, history: list, msg_id: int,
+    summary: str, summary_upto: int, layer1_from: int,
+) -> ConversationState:
     return ConversationState(
-        messages=[*history, HumanMessage(message)], user_id=user_id, conversation_id=cid,
+        messages=[*history, HumanMessage(message, id=f"db-{msg_id}")], user_id=user_id, conversation_id=cid,
+        summary=summary, summary_upto_msg_id=summary_upto, layer1_from_msg_id=layer1_from,
         intent="", route="", resolved_query="", intent_confidence=0.0, order_id="", order_data={},
         evidence="", citations=[], evidence_strong=False, low_confidence_source=None,
         low_confidence_reason=None, answer="", steps=0, tokens_used=0, suggested_actions=[],
@@ -84,14 +95,19 @@ async def _prepare_turn(user_id: str, message: str, conversation_id: int | None)
     async with _turn_locks.setdefault(cid, asyncio.Lock()):
         config = _config(cid)
         history = []
+        summary, summary_upto, layer1_from = "", 0, 0
         if conversation_id is not None:
             conversation = await repository.get_conversation(cid)
             if conversation is None or conversation.user_id != user_id:
                 raise ConversationNotFound(cid)
             if not (await graph.aget_state(config)).values.get("messages"):
                 history = await _history_from_mysql(cid)
-        await repository.append_message(cid, "user", content=message)
-        yield graph, _graph_input(cid, user_id, message, history), config
+            summary = conversation.summary or ""
+            summary_upto = conversation.summary_upto_msg_id or 0
+            layer1_from = conversation.layer1_from_msg_id or 0
+        msg_id = await repository.append_message(cid, "user", content=message)
+        yield graph, _graph_input(cid, user_id, message, history, msg_id,
+                                  summary, summary_upto, layer1_from), config
 
 
 @asynccontextmanager
@@ -116,15 +132,47 @@ def _turn_result(cid: int, state: dict) -> dict:
     return {"conversation_id": cid, "state": state, "interrupt": pending["orders"] if pending else None}
 
 
+async def settle_layers(cid: int, state: ConversationState) -> None:
+    try:
+        messages = state.get("messages", [])
+        summary_upto = state.get("summary_upto_msg_id", 0)
+        boundary = state.get("layer1_from_msg_id", 0)
+        layer1_budget = int(memory.window_budget() * settings.layer1_ratio)
+        layer2_tokens, layer1_tokens = memory.layer_tokens(messages, summary_upto, boundary)
+        if layer1_tokens > layer1_budget:
+            new_boundary = memory.next_layer1_from(messages, summary_upto, layer1_budget)
+            if new_boundary > boundary:
+                await repository.update_layer1_from(cid, new_boundary)
+                logger.info("层1 降级 conv=%s from=%s to=%s tokens=%s budget=%s",
+                            cid, boundary, new_boundary, layer1_tokens, layer1_budget)
+                layer2_tokens, _ = memory.layer_tokens(messages, summary_upto, new_boundary)
+        summarizer.maybe_schedule_summary(cid, layer2_tokens, summary_upto)
+    except Exception:
+        logger.exception("context settlement failed conv=%s", cid)
+
+
 async def run_turn(user_id: str, message: str, conversation_id: int | None) -> dict:
     async with _prepare_turn(user_id, message, conversation_id) as (graph, graph_input, config):
         state = await graph.ainvoke(graph_input, config)
-        return _turn_result(graph_input["conversation_id"], state)
+        cid = graph_input["conversation_id"]
+        if not state.get("__interrupt__"):
+            await settle_layers(cid, state)
+        return _turn_result(cid, state)
 
 
 async def resume_turn(cid: int, order_id: str, *, user_id: str | None = None) -> dict:
     async with _prepare_resume(cid, order_id, user_id) as (graph, command, config):
-        return _turn_result(cid, await graph.ainvoke(command, config))
+        state = await graph.ainvoke(command, config)
+        if not state.get("__interrupt__"):
+            await settle_layers(cid, state)
+        return _turn_result(cid, state)
+
+
+async def _settle_stream(cid: int, graph, config: dict) -> None:
+    try:
+        await settle_layers(cid, (await graph.aget_state(config)).values)
+    except Exception:
+        logger.exception("context snapshot failed conv=%s", cid)
 
 
 async def _stream_events(graph, graph_input, config, cid: int) -> AsyncGenerator[dict, None]:
@@ -168,6 +216,7 @@ async def _stream_events(graph, graph_input, config, cid: int) -> AsyncGenerator
     if pending:
         yield {"type": "interrupt", "kind": pending["type"], "orders": pending["orders"], "conversation_id": cid}
         return
+    await _settle_stream(cid, graph, config)
     if actions:
         yield {"type": "actions", "items": actions}
     yield {"type": "done", "conversation_id": cid}

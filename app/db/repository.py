@@ -1,12 +1,13 @@
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import String, case, cast, delete, func, select, update
+from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.mysql import insert
 
+from app.config import settings
 from app.db import base
 from app.db.models import (
-    FAITH_STATUSES, Conversation, FaithCase, Faq, KnowledgeChunk, LowConfidenceQuestion, Message,
+    FAITH_STATUSES, Conversation, ConversationSummary, FaithCase, Faq, KnowledgeChunk, LowConfidenceQuestion, Message,
     QaExtractionStaging, Ticket,
 )
 
@@ -115,6 +116,98 @@ async def list_messages(conversation_id: int) -> list[Message]:
     statement = select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id)
     async with base.async_session() as session:
         return list(await session.scalars(statement))
+
+
+async def count_messages_after(conversation_id: int, after_id: int | None) -> int:
+    statement = select(func.count(Message.id)).where(
+        Message.conversation_id == conversation_id, Message.id > (after_id or 0),
+    )
+    async with base.async_session() as session:
+        return await session.scalar(statement)
+
+
+async def list_dialog_messages(
+    conversation_id: int, *, after_id: int = 0, upto_id: int | None = None,
+) -> list[Message]:
+    statement = select(Message).where(
+        Message.conversation_id == conversation_id, Message.role.in_(("user", "assistant")),
+        Message.id > after_id, Message.content.is_not(None),
+        or_(Message.tool_calls.is_(None), func.json_length(Message.tool_calls) == 0),
+    ).order_by(Message.id)
+    if upto_id is not None:
+        statement = statement.where(Message.id <= upto_id)
+    async with base.async_session() as session:
+        return list(await session.scalars(statement))
+
+
+async def update_conversation_summary(cid: int, summary: str, upto_msg_id: int) -> None:
+    async with base.async_session.begin() as session:
+        await session.execute(update(Conversation).where(
+            Conversation.id == cid, func.coalesce(Conversation.summary_upto_msg_id, 0) <= upto_msg_id,
+        ).values(summary=summary, summary_upto_msg_id=upto_msg_id))
+
+
+async def update_layer1_from(cid: int, msg_id: int) -> None:
+    async with base.async_session.begin() as session:
+        await session.execute(update(Conversation).where(
+            Conversation.id == cid, func.coalesce(Conversation.layer1_from_msg_id, 0) < msg_id,
+        ).values(layer1_from_msg_id=msg_id))
+
+
+def _summary_segments(cid: int, limit: int | None):
+    statement = select(ConversationSummary.content).where(ConversationSummary.conversation_id == cid)
+    if limit is None:
+        return statement.order_by(ConversationSummary.seq)
+    return statement.order_by(ConversationSummary.seq.desc()).limit(limit)
+
+
+async def append_summary_segment(cid: int, from_msg_id: int, upto_msg_id: int, content: str) -> int:
+    if not 0 < from_msg_id <= upto_msg_id:
+        raise ValueError("无效的摘要区间")
+    async with base.async_session.begin() as session:
+        # Serialize segment numbering and projection updates across workers.
+        conversation = await session.get(Conversation, cid, with_for_update=True)
+        if conversation is None:
+            raise ValueError("会话不存在")
+        segment = ConversationSummary
+        if from_msg_id <= (conversation.summary_upto_msg_id or 0):
+            existing = await session.scalar(select(segment.seq).where(
+                segment.conversation_id == cid, segment.from_msg_id == from_msg_id,
+                segment.upto_msg_id == upto_msg_id,
+            ))
+            if existing is not None:
+                return existing
+            raise ValueError("摘要区间与已归档历史重叠")
+        last_seq = await session.scalar(select(func.max(segment.seq)).where(segment.conversation_id == cid))
+        seq = (last_seq or 0) + 1
+        session.add(segment(
+            conversation_id=cid, seq=seq, from_msg_id=from_msg_id, upto_msg_id=upto_msg_id, content=content,
+        ))
+        await session.flush()
+        parts = list(await session.scalars(_summary_segments(cid, settings.summary_inject_segments)))
+        conversation.summary = "\n\n".join(part for part in reversed(parts) if part)
+        conversation.summary_upto_msg_id = upto_msg_id
+    return seq
+
+
+async def list_summary_segments(cid: int, limit: int | None = None) -> list[str]:
+    async with base.async_session() as session:
+        parts = list(await session.scalars(_summary_segments(cid, limit)))
+    return parts if limit is None else parts[::-1]
+
+
+async def list_conversations(user_id: str, limit: int = 50) -> list[dict]:
+    preview = select(func.left(Message.content, 80)).where(
+        Message.conversation_id == Conversation.id, Message.role == "user",
+        Message.content.is_not(None),
+    ).order_by(Message.id).limit(1).scalar_subquery()
+    statement = select(
+        Conversation.id, Conversation.status, Conversation.created_at, Conversation.updated_at,
+        func.coalesce(preview, "").label("preview"),
+        (func.coalesce(Conversation.summary_upto_msg_id, 0) > 0).label("has_summary"),
+    ).where(Conversation.user_id.collate("utf8mb4_bin") == user_id).order_by(Conversation.id.desc()).limit(limit)
+    async with base.async_session() as session:
+        return [dict(row) for row in (await session.execute(statement)).mappings()]
 
 
 async def search_faq(keyword: str) -> list[Faq]:

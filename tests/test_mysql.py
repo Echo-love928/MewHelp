@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -7,9 +8,10 @@ from langchain_core.messages import AIMessage
 from sqlalchemy import text
 
 from app.config import settings
+from app.core import summarizer
 from app.db import repository
 from app.db.models import Message, Ticket
-from app.graph import nodes
+from app.graph import nodes, runtime
 from app.main import app
 from app.tools.infra import execute_tool_call
 
@@ -111,3 +113,91 @@ async def test_chat_stream_records_complete_turn_in_mysql(db_session_factory, mo
     rows = await repository.list_messages(events[-1]["conversation_id"])
     assert [row.role for row in rows] == ["user", "assistant"]
     assert rows[-1].content == "物流已签收。"
+
+
+async def test_ch07_summary_segments_and_conversation_preview(db_session_factory, monkeypatch):
+    monkeypatch.setattr(settings, "summary_inject_segments", 2)
+    cid = await repository.create_conversation("ch07-preview")
+    conversation = await repository.get_conversation(cid)
+    assert (conversation.summary, conversation.summary_upto_msg_id, conversation.layer1_from_msg_id) == (
+        None, None, None,
+    )
+    first = await repository.append_message(cid, "user", "第一问")
+    await repository.append_message(cid, "tool", "工具原文")
+    second = await repository.append_message(cid, "assistant", "第一答")
+    third = await repository.append_message(cid, "user", "第二问")
+    fourth = await repository.append_message(cid, "assistant", "第二答")
+    assert await repository.count_messages_after(cid, first) == 4
+    assert await repository.count_messages_after(cid, fourth) == 0
+    assert [row.id for row in await repository.list_dialog_messages(cid, after_id=first, upto_id=third)] == [second, third]
+    await repository.update_conversation_summary(cid, "投影", 0)
+    assert (await repository.get_conversation(cid)).summary == "投影"
+    await repository.update_layer1_from(cid, fourth)
+    await repository.update_layer1_from(cid, second)
+    assert await repository.append_summary_segment(cid, first, second, "第一段") == 1
+    assert await repository.append_summary_segment(cid, first, second, "重复任务") == 1
+    assert await repository.append_summary_segment(cid, third, third, "第二段") == 2
+    assert await repository.append_summary_segment(cid, fourth, fourth, "第三段") == 3
+    assert await repository.list_summary_segments(cid, 2) == ["第二段", "第三段"]
+    assert await repository.list_summary_segments(cid) == ["第一段", "第二段", "第三段"]
+    conversation = await repository.get_conversation(cid)
+    assert (conversation.summary, conversation.summary_upto_msg_id, conversation.layer1_from_msg_id) == (
+        "第二段\n\n第三段", fourth, fourth,
+    )
+    newer = await repository.create_conversation("ch07-preview")
+    await repository.create_conversation("other")
+    items = await repository.list_conversations("ch07-preview")
+    assert [(item["id"], item["preview"], item["has_summary"]) for item in items] == [
+        (newer, "", False), (cid, "第一问", True),
+    ]
+
+
+async def test_ch07_runtime_archives_complete_turn_without_waiting_for_model(db_session_factory, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "checkpointer_db_path", str(tmp_path / "checkpoints.sqlite"))
+    monkeypatch.setattr(settings, "context_window_max_tokens", 240)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    prompts = []
+
+    async def resolve(query, history):
+        return query
+
+    async def classify(query, **_):
+        return {"intent": "订单", "confidence": 1.0}
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            prompts.append([message.text for message in messages])
+            return AIMessage("正在核对订单处理进度。" * 13)
+
+    async def summarize(old_summary, dialog):
+        assert not old_summary
+        assert "订单 1742" in dialog and "正在核对订单处理进度" in dialog
+        assert "第二个问题" not in dialog
+        started.set()
+        await finish.wait()
+        return "用户咨询订单 1742 的处理进度。"
+
+    monkeypatch.setattr(nodes.coref, "resolve", resolve)
+    monkeypatch.setattr(nodes.intent, "classify", classify)
+    monkeypatch.setattr(nodes, "get_chat_model", lambda **_: Model())
+    monkeypatch.setattr(summarizer, "summarize_dialog", summarize)
+    async with runtime.graph_lifespan():
+        first = await runtime.run_turn("ch07-flow", "订单 1742 的处理进度如何？", None)
+        cid = first["conversation_id"]
+        await runtime.run_turn("ch07-flow", "第二个问题：另一个订单在哪里？", cid)
+        await asyncio.wait_for(started.wait(), 3)
+        rows = await repository.list_dialog_messages(cid)
+        assert (await repository.get_conversation(cid)).layer1_from_msg_id == rows[1].id
+        task = summarizer._tasks[cid]
+        assert not task.done()
+        finish.set()
+        await asyncio.wait_for(task, 3)
+        assert await repository.list_summary_segments(cid) == ["用户咨询订单 1742 的处理进度。"]
+        final = await runtime.run_turn("ch07-flow", "最开始那笔呢？", cid)
+        assert any("早前对话摘要" in text and "订单 1742" in text for text in prompts[-1])
+        assert rows[0].content not in prompts[-1]
+        assert len(final["state"]["messages"]) == 6
