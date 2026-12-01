@@ -7,7 +7,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.config import settings
 from app.db import repository
-from app.tools import registry
+from app.tools import engine, registry
 from app.tools.builtin.orders import query_order, query_product
 from app.tools.engine import execute_tool_call
 
@@ -61,13 +61,16 @@ async def test_timeout_retries_reads_only(name, args, attempts, monkeypatch, aud
     invoke = AsyncMock(side_effect=slow)
     spec = replace(registry.get_builtin_spec(name), tool=type("SlowTool", (), {"ainvoke": invoke})(), timeout=0.01)
     monkeypatch.setattr(settings, "tool_max_retries", 1)
+    # The scheduler and the audit's high-resolution clock have different precision on Windows.
+    clock = iter((1.0, 1.125))
+    monkeypatch.setattr(engine, "perf_counter", lambda: next(clock))
     result = await execute_tool_call(call(name, **args), 12, {name: spec}, confirmed=True)
     assert result.status == "超时"
     assert result.tool_message.status == "error" and "超时" in result.tool_message.text
     assert invoke.await_count == attempts
     audit.assert_awaited_once()
     assert audit.call_args.kwargs["retry_count"] == attempts - 1
-    assert audit.call_args.kwargs["duration_ms"] >= 10
+    assert audit.call_args.kwargs["duration_ms"] == 125
 
 
 async def test_transient_read_error_recovers_and_preserves_empty_result(audit):

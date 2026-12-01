@@ -133,7 +133,8 @@ async def test_cumulative_stream_usage_is_only_counted_once(monkeypatch, fake_re
             return self
 
         async def ainvoke(self, messages, config):
-            handler, = config["callbacks"]
+            callbacks = config["callbacks"]
+            handler, = getattr(callbacks, "handlers", callbacks)
             for total in (10, 11, 12):
                 chunk = AIMessageChunk("", usage_metadata={
                     "input_tokens": 10, "output_tokens": total - 10, "total_tokens": total,

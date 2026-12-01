@@ -71,6 +71,14 @@ def upsert(rows: list[dict], collection: str | None = None) -> None:
         client.flush(collection, timeout=60)
 
 
+def delete_chunks(ids: list[int]) -> None:
+    collection = settings.milvus_collection
+    with _client() as client:
+        if client.has_collection(collection, timeout=TIMEOUT):
+            client.delete(collection, ids=ids, timeout=TIMEOUT)
+            client.flush(collection, timeout=TIMEOUT)
+
+
 def _hits(result) -> list[Hit]:
     return [Hit(id=int(hit["id"]), score=float(hit["distance"]),
                 **{field: hit["entity"].get(field, "") for field in FIELDS})

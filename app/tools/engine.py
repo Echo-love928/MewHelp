@@ -35,6 +35,7 @@ class ToolRun:
     citations: list[dict] = field(default_factory=list)
     low_confidence_source: str | None = None
     low_confidence_reason: str | None = None
+    retrieved_snapshot: list[dict] | None = None
 
     @property
     def ok(self) -> bool:
@@ -103,6 +104,7 @@ async def execute_tool_call(
     result = None
     citations = []
     low_source = low_reason = None
+    snapshot = None
     try:
         is_write = spec is not None and (spec.permission == "write" or permission_for(name) == "write")
         if spec is None:
@@ -134,6 +136,7 @@ async def execute_tool_call(
             if name == "query_faq" and isinstance(result, dict):
                 result = dict(result)
                 citations = result.pop("citations", [])
+                snapshot = result.pop("retrieved_snapshot", None)
                 if citations:
                     result.pop("evidence", None)
                 if result.get("sufficient") is False:
@@ -170,5 +173,5 @@ async def execute_tool_call(
         call_id, name,
         ToolMessage(content=error or content, name=name, tool_call_id=call_id,
                     status="success" if status == "成功" else "error"),
-        status, retry_count, duration_ms, result, citations, low_source, low_reason,
+        status, retry_count, duration_ms, result, citations, low_source, low_reason, snapshot,
     )

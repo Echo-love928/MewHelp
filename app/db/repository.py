@@ -7,8 +7,8 @@ from sqlalchemy.dialects.mysql import insert
 from app.config import settings
 from app.db import base
 from app.db.models import (
-    FAITH_STATUSES, Conversation, ConversationSummary, FaithCase, Faq, KnowledgeChunk, LowConfidenceQuestion, Message,
-    QaExtractionStaging, Ticket, ToolAuditLog,
+    FAITH_STATUSES, REVIEW_STATUSES, Conversation, ConversationSummary, EvalRun, FaithCase, Faq,
+    KnowledgeChunk, LowConfidenceQuestion, Message, QaExtractionStaging, ReviewQueue, Ticket, ToolAuditLog,
 )
 
 
@@ -35,12 +35,94 @@ async def insert_tool_audit(
 
 
 async def insert_low_confidence(conversation_id: int | None, raw_question: str,
-                                source: str, reason: str | None) -> int:
+                                source: str, reason: str | None,
+                                retrieved_chunks: list[dict] | None = None) -> int:
     async with base.async_session.begin() as session:
         row = LowConfidenceQuestion(conversation_id=conversation_id, raw_question=raw_question,
-                                    source=source, reason=reason)
+                                    source=source, reason=reason, retrieved_chunks=retrieved_chunks)
         session.add(row)
     return row.id
+
+
+async def fetch_unmatched_low_conf(limit: int) -> list[LowConfidenceQuestion]:
+    async with base.async_session() as session:
+        return list(await session.scalars(select(LowConfidenceQuestion).where(
+            LowConfidenceQuestion.matched_review_id.is_(None),
+        ).order_by(LowConfidenceQuestion.id).limit(limit)))
+
+
+async def list_review_candidates(limit: int) -> list[ReviewQueue]:
+    async with base.async_session() as session:
+        return list(await session.scalars(select(ReviewQueue).order_by(
+            ReviewQueue.updated_at.desc(), ReviewQueue.id.desc(),
+        ).limit(limit)))
+
+
+async def match_review_item(lcq_id: int, question: str, answer: str, match_id: int | None) -> str | None:
+    """Commit the queue change and processing cursor together."""
+    async with base.async_session.begin() as session:
+        pooled = await session.get(LowConfidenceQuestion, lcq_id, with_for_update=True)
+        if pooled is None or pooled.matched_review_id is not None:
+            return None
+        if match_id is None:
+            item = ReviewQueue(normalized_question=question, ai_suggested_answer=answer)
+            session.add(item)
+            await session.flush()
+            match_id = item.id
+            outcome = "created"
+        else:
+            result = await session.execute(update(ReviewQueue).where(ReviewQueue.id == match_id).values(
+                occurrence_count=ReviewQueue.occurrence_count + 1,
+            ))
+            if result.rowcount != 1:
+                raise ValueError(f"审核候选 {match_id} 已不存在")
+            outcome = "merged"
+        pooled.matched_review_id = match_id
+    return outcome
+
+
+async def list_review_queue(status: str | None) -> tuple[list[ReviewQueue], dict[str, int]]:
+    async with base.async_session() as session:
+        counts = await _review_counts(session)
+        statement = select(ReviewQueue).order_by(ReviewQueue.occurrence_count.desc(), ReviewQueue.id)
+        if status is not None:
+            statement = statement.where(ReviewQueue.review_status == status)
+        return list(await session.scalars(statement)), counts
+
+
+async def _review_counts(session) -> dict[str, int]:
+    grouped = await session.execute(select(ReviewQueue.review_status, func.count()).group_by(ReviewQueue.review_status))
+    return dict.fromkeys(REVIEW_STATUSES, 0) | dict(grouped.all())
+
+
+async def review_counts() -> dict[str, int]:
+    async with base.async_session() as session:
+        return await _review_counts(session)
+
+
+async def get_review_detail(review_id: int) -> tuple[ReviewQueue | None, list[LowConfidenceQuestion]]:
+    async with base.async_session() as session:
+        item = await session.get(ReviewQueue, review_id)
+        if item is None:
+            return None, []
+        questions = await session.scalars(select(LowConfidenceQuestion).where(
+            LowConfidenceQuestion.matched_review_id == review_id,
+        ).order_by(LowConfidenceQuestion.id.desc()))
+        return item, list(questions)
+
+
+async def insert_eval_run(triggered_by: str, dataset_size: int, metrics: dict) -> int:
+    async with base.async_session.begin() as session:
+        row = EvalRun(triggered_by=triggered_by, dataset_size=dataset_size, metrics=metrics)
+        session.add(row)
+    return row.id
+
+
+async def list_eval_runs(limit: int) -> list[EvalRun]:
+    async with base.async_session() as session:
+        return list(await session.scalars(select(EvalRun).order_by(
+            EvalRun.created_at.desc(), EvalRun.id.desc(),
+        ).limit(limit)))
 
 
 async def upsert_faith_case(*, eval_id: str, bucket: str, query: str, strategy: str, answer: str,

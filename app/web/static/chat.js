@@ -223,14 +223,14 @@ function addCitations(bubble, items) {
   }
 }
 
-function addFeedback(bubble) {
+function addFeedback(bubble, cid, question) {
   const bar = document.createElement("div");
   bar.className = "reply-feedback";
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "回答满意度");
   const status = document.createElement("span");
   status.setAttribute("role", "status");
-  const buttons = [["👍", "有帮助"], ["👎", "没有帮助"]].map(([icon, label]) => {
+  const buttons = [["👍", "有帮助", "up"], ["👎", "没有帮助", "down"]].map(([icon, label, rating]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = icon;
@@ -241,6 +241,11 @@ function addFeedback(bubble) {
       button.setAttribute("aria-pressed", "true");
       for (const item of buttons) item.disabled = true;
       status.textContent = "已反馈";
+      void fetch("/api/feedback", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({conversation_id: cid, rating, question}),
+      }).catch(() => {});
     });
     return button;
   });
@@ -629,6 +634,7 @@ async function streamReply(url, payload, waitingMessage) {
   activeTurn = turn;
   syncComposer();
   markActiveConversation();
+  const question = payload.message ?? Array.from(messages.querySelectorAll('[data-role="user"] .bubble')).at(-1)?.textContent;
   const bubble = addMessage("assistant", "");
   bubble.dataset.state = "waiting";
   transcript.scrollTop = transcript.scrollHeight;
@@ -675,7 +681,7 @@ async function streamReply(url, payload, waitingMessage) {
         }
         if (typewriter.text.trim()) {
           addCitations(bubble, citations);
-          addFeedback(bubble);
+          if (question) addFeedback(bubble, replyConversationId, question);
         }
         if (actions.length && replyConversationId) addActions(bubble, actions, replyConversationId);
       });

@@ -13,3 +13,5 @@ log/mcp-*.log
 log/mcp-*.pid
 data/ch04/reports/.*.lock
 data/ch04/reports/**/.retrieval_checkpoint.json
+data/.flywheel.lock
+data/ch09/reports/

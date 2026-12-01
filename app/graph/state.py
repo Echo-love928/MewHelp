@@ -24,6 +24,9 @@ class ConversationState(TypedDict, total=False):
     evidence: str
     citations: list[dict]
     evidence_strong: bool
+    evidence_confidence: float
+    retrieved_snapshot: list[dict] | None
+    fallback_source: str | None
     low_confidence_source: str | None
     low_confidence_reason: str | None
     answer: str

@@ -1,7 +1,12 @@
 from fastapi import APIRouter
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.kb import inventory
+from app.api.observability import read_report as read_flywheel_report
 from app.api.rageval import read_report
+from app.config import settings
+from app.core.flywheel_reports import CALIBRATION_NAME, COST_NAME
+from app.db import repository
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -31,11 +36,30 @@ async def overview():
         state, summary = "empty", "知识库还没有录入材料"
     else:
         state, summary = "ready", "知识块与向量已对齐"
+    try:
+        counts = await repository.review_counts()
+        review = {"state": "attention" if counts["待审"] else "ready",
+                  "summary": "有知识缺口等待审核" if counts["待审"] else "没有待审的知识缺口", "metrics": counts}
+    except SQLAlchemyError:
+        review = {"state": "unavailable", "summary": "审核队列暂时读不到"}
+    calibration = read_flywheel_report(CALIBRATION_NAME)
+    active = settings.evidence_confidence_threshold
+    recommended = calibration["recommended_threshold"] if calibration else None
+    cost = read_flywheel_report(COST_NAME)
+    if recommended is not None and abs(recommended - active) > 1e-9:
+        observation_state, observation_summary = "attention", "推荐阈值已更新，请回填配置"
+    elif calibration or cost:
+        observation_state, observation_summary = "ready", "查看意图成本、评估趋势与阈值校准"
+    else:
+        observation_state, observation_summary = "empty", "可运行成本统计、飞轮评估和阈值校准"
     return {"modules": {
         "kb": {"state": state, "summary": summary, "metrics": {
             "知识块": stock["total"], "待向量化": stock["pending"], "Milvus": stock["milvus"],
         }},
-        "review": {"state": "unavailable", "summary": "审核队列尚未接入"},
+        "review": review,
+        "observability": {"state": observation_state, "summary": observation_summary, "metrics": {
+            "在用阈值": f"{active:.2f}", "推荐阈值": f"{recommended:.2f}" if recommended is not None else None,
+        }},
         "rag-eval": evaluation,
         "topics": {"state": "unavailable", "summary": "问题池尚未接入"},
         "acceptance": {"state": "unavailable", "summary": "验收看板尚未接入"},

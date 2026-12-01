@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
 from app.core import jobs, retrieval
@@ -72,16 +73,20 @@ async def test_admin_and_kb_overview_work_with_offline_dependencies(client, monk
     monkeypatch.setattr(repository, "staging_stats", unavailable)
     monkeypatch.setattr(repository, "list_recent_chunks", unavailable)
     monkeypatch.setattr(milvus_client, "count", milvus_unavailable)
+    async def review_unavailable():
+        raise SQLAlchemyError("mysql offline")
+
+    monkeypatch.setattr(repository, "review_counts", review_unavailable)
 
     overview = (await client.get("/api/kb/overview")).json()
     assert overview["inventory"]["consistent"] is None
     assert len(overview["sources"]) == 4
     assert len(overview["jobs"]) == 6
     cards = (await client.get("/api/admin/overview")).json()["modules"]
-    assert set(cards) == {"kb", "review", "topics", "acceptance", "rag-eval"}
+    assert set(cards) == {"kb", "review", "observability", "topics", "acceptance", "rag-eval"}
     assert cards["kb"]["state"] == "unavailable"
     assert "MySQL 和 Milvus" in cards["kb"]["summary"]
-    for route in ("/admin", "/kb", "/rag-eval"):
+    for route in ("/admin", "/kb", "/rag-eval", "/review", "/observability"):
         page = await client.get(route)
         assert page.status_code == 200
         assert "/static/admin.js" in page.text

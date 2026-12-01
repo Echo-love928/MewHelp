@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     rerank_api_key: SecretStr | None = None
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_min_score: float = Field(default=0.3, ge=0, le=1)
+    # 第 4 章 A/B/C/D 桶 240 题实时校准，Youden J = 0.8611。
+    evidence_confidence_threshold: float = Field(default=0.17, ge=0, le=1)
     rag_chat_base_url: str = "https://api.siliconflow.cn/v1"
     rag_chat_api_key: SecretStr | None = None
     rag_chat_model: str = "zai-org/GLM-5.2"
@@ -65,6 +67,9 @@ class Settings(BaseSettings):
     retrieval_candidates: int = Field(default=50, ge=10, le=1000)
     retrieval_top_k: int = Field(default=10, ge=1, le=30)
     retrieval_min_score: float = Field(default=0.4, ge=-1, le=1)
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_base_url: str = ""
 
 
 settings = Settings()

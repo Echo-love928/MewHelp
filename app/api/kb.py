@@ -127,7 +127,7 @@ async def overview():
     return {
         "inventory": stock, "staging": staging, "recent": recent,
         "sources": await asyncio.to_thread(_material_summaries),
-        "jobs": [job for job in jobs.list_jobs() if job["name"] != "eval-rag"],
+        "jobs": [job for job in jobs.list_jobs() if job["name"].startswith("kb-") or job["name"] == "seed-conv"],
     }
 
 

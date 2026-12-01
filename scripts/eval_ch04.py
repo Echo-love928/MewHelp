@@ -31,13 +31,44 @@ GENERATION_CONCURRENCY = 3
 STRATEGIES = retrieval.STRATEGIES
 
 
-def retrieval_scores(sample: dict, hits: list[dict]) -> dict[str, float]:
+def retrieval_scores(sample: dict, hits: list[dict], *, recall_k: int = RECALL_K) -> dict[str, float]:
     ranks = [next((n for n, hit in enumerate(hits, 1) if matches(hit.get("section_path", ""), group)), None)
              for group in section_groups(sample)]
     return {
-        "recall_at_5": fmean(rank is not None and rank <= RECALL_K for rank in ranks),
+        f"recall_at_{recall_k}": fmean(rank is not None and rank <= recall_k for rank in ranks),
         "mrr": fmean(1 / rank if rank is not None else 0 for rank in ranks),
     }
+
+
+async def retrieve_hybrid_samples(samples: list[dict], top_k: int = K) -> list[list[dict]]:
+    """Retrieve one strategy for jobs that do not need the full four-way comparison."""
+    active = asyncio.Semaphore(RETRIEVAL_CONCURRENCY)
+    completed = 0
+
+    async def search(sample):
+        nonlocal completed
+        async with active:
+            hits = await retrieval.search_knowledge(sample["query"], top_k, strategy="hybrid_rerank")
+            completed += 1
+            if completed % 20 == 0 or completed == len(samples):
+                print(f"混合检索进度 {completed}/{len(samples)}", flush=True)
+            return hits
+
+    return await asyncio.gather(*(search(sample) for sample in samples))
+
+
+def load_hybrid_checkpoint(path: Path, samples: list[dict], top_k: int = K) -> dict[str, list[dict]]:
+    if top_k != K:
+        raise ValueError(f"第 4 章检索快照固定为 Top {K}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))["hits"]
+        hits = {sample["id"]: data[sample["id"]]["hybrid_rerank"] for sample in samples
+                if "hybrid_rerank" in data.get(sample["id"], {})}
+        if not hits or any(not isinstance(rows, list) or len(rows) > K for rows in hits.values()):
+            raise ValueError("快照行格式不正确")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ValueError("快照缺失、格式异常或未覆盖当前评估题") from exc
+    return hits
 
 
 def evidence_coverage(sample: dict, hits: list[dict]) -> float:

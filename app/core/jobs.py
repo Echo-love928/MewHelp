@@ -27,6 +27,9 @@ JOBS = {
     "kb-vectorize": JobSpec("补齐待向量化知识", ("make", "kb-vectorize")),
     "kb-reset": JobSpec("清空知识库", ("make", "kb-reset"), heavy=True),
     "eval-rag": JobSpec("四策略 RAG 评估", (sys.executable, "-X", "utf8", "-m", "scripts.eval_ch04"), heavy=True),
+    "cost-report": JobSpec("意图成本账", (sys.executable, "-X", "utf8", "-m", "scripts.cost_by_intent")),
+    "eval-flywheel": JobSpec("飞轮评估", (sys.executable, "-X", "utf8", "-m", "scripts.eval_flywheel"), heavy=True),
+    "calibrate-confidence": JobSpec("置信度阈值校准", (sys.executable, "-X", "utf8", "-m", "scripts.calibrate_confidence"), heavy=True),
 }
 
 

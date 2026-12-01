@@ -20,6 +20,9 @@ os.environ.update(
     TOKEN_BUDGET="2000",
     LANGSMITH_TRACING="false",
     LANGCHAIN_TRACING_V2="false",
+    LANGFUSE_PUBLIC_KEY="",
+    LANGFUSE_SECRET_KEY="",
+    LANGFUSE_BASE_URL="",
 )
 
 
@@ -121,7 +124,7 @@ async def test_engine():
     from sqlalchemy.pool import NullPool
 
     from app.config import settings
-    from app.db.schema import apply_sql_file
+    from app.db.schema import apply_flywheel_schema, apply_sql_file
 
     url = make_url(settings.test_database_url)
     if url.database != "mewhelp_test":
@@ -147,6 +150,7 @@ async def test_engine():
             if "layer1_from_msg_id" not in columns:
                 await apply_sql_file(connection, sql_dir / "ch07-layers.sql")
             await apply_sql_file(connection, sql_dir / "ch08-ddl.sql")
+            await apply_flywheel_schema(connection)
         yield engine
     finally:
         await engine.dispose()

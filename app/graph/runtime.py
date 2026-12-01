@@ -11,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, Interrupt
 
 from app.config import settings
-from app.core import budget, memory, summarizer
+from app.core import budget, memory, observability, summarizer
 from app.db import repository
 from app.graph.build import build_graph
 from app.graph.state import ConversationState
@@ -43,11 +43,19 @@ async def graph_lifespan():
     async with AsyncSqliteSaver.from_conn_string(path) as saver:
         await saver.setup()
         _graph = build_graph(checkpointer=saver)
+        callback = observability.graph_callback()
+        if callback is not None:
+            _graph = _graph.with_config({"callbacks": [callback], "run_name": "MewHelp"})
         try:
             yield
         finally:
             await summarizer.cancel_pending_summaries()
             _graph = None
+            if callback is not None:
+                try:
+                    await asyncio.to_thread(callback.client.flush)
+                except Exception as exc:
+                    logger.warning("Langfuse flush 失败（%s）", type(exc).__name__)
 
 
 def get_graph() -> CompiledStateGraph:
@@ -67,7 +75,20 @@ async def _history_from_mysql(conversation_id: int) -> list[HumanMessage | AIMes
 
 
 def _config(cid: int) -> dict:
-    return {"configurable": {"thread_id": str(cid)}, "recursion_limit": 2 * settings.max_agent_steps + 10}
+    return {"configurable": {"thread_id": str(cid)}, "recursion_limit": 2 * settings.max_agent_steps + 10,
+            "metadata": observability.turn_metadata(cid)}
+
+
+async def feedback_snapshot(cid: int, question: str) -> list[dict] | None:
+    async with _turn_locks.setdefault(cid, asyncio.Lock()):
+        state = (await get_graph().aget_state(_config(cid))).values
+        latest = next((msg for msg in reversed(state.get("messages", [])) if isinstance(msg, HumanMessage)), None)
+        if latest is not None and latest.text == question:
+            # Previous checkpoints have citations but no dedicated snapshot field.
+            if "retrieved_snapshot" in state:
+                return state["retrieved_snapshot"]
+            return state.get("citations", [])[:3] or None
+        return None
 
 
 def _graph_input(
@@ -78,7 +99,8 @@ def _graph_input(
         messages=[*history, HumanMessage(message, id=f"db-{msg_id}")], user_id=user_id, conversation_id=cid,
         summary=summary, summary_upto_msg_id=summary_upto, layer1_from_msg_id=layer1_from,
         intent="", route="", resolved_query="", intent_confidence=0.0, order_id="", order_data={},
-        evidence="", citations=[], evidence_strong=False, low_confidence_source=None,
+        evidence="", citations=[], evidence_strong=False, evidence_confidence=0.0,
+        retrieved_snapshot=None, fallback_source=None, low_confidence_source=None,
         low_confidence_reason=None, answer="", steps=0, tokens_used=0, suggested_actions=[],
         tool_calls=[], tool_results=[],
     )
@@ -107,8 +129,9 @@ async def _prepare_turn(user_id: str, message: str, conversation_id: int | None)
             summary_upto = conversation.summary_upto_msg_id or 0
             layer1_from = conversation.layer1_from_msg_id or 0
         msg_id = await repository.append_message(cid, "user", content=message)
-        yield graph, _graph_input(cid, user_id, message, history, msg_id,
-                                  summary, summary_upto, layer1_from), config
+        with observability.capture_turn_trace():
+            yield graph, _graph_input(cid, user_id, message, history, msg_id,
+                                      summary, summary_upto, layer1_from), config
 
 
 @asynccontextmanager
@@ -122,6 +145,9 @@ async def _prepare_resume(
             raise ConversationNotFound(cid)
         config = _config(cid)
         snapshot = await graph.aget_state(config)
+        config["metadata"] = observability.turn_metadata(
+            cid, snapshot.values.get("intent", ""), snapshot.values.get("intent_confidence", 0.0),
+        )
         pending = _pending_interrupt(snapshot.interrupts)
         if pending is None or (interrupt_id is not None and interrupt_id != pending.id):
             raise InvalidResumeAction("这项操作已失效，请重新发起。")
@@ -133,7 +159,8 @@ async def _prepare_resume(
             if order_id is not None or type(confirmed) is not bool:
                 raise InvalidResumeAction("请确认提交或取消当前工单。")
             value = {"confirmed": confirmed}
-        yield graph, Command(resume=value), config
+        with observability.capture_turn_trace():
+            yield graph, Command(resume=value), config
 
 
 def _turn_result(cid: int, state: dict) -> dict:

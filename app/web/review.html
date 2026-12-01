@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>审核队列 · MewHelp</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <link rel="stylesheet" href="/static/flywheel.css">
+  <script src="/static/admin.js" defer></script>
+  <script src="/static/review.js" defer></script>
+</head>
+<body data-admin-page="review">
+  <header id="admin-nav"></header>
+  <main class="console flywheel-console">
+    <header class="page-heading"><div><h1>审核队列</h1><p>核对低置信度问题，补齐客服知识库。</p></div></header>
+    <ol class="review-checks" aria-label="审核要点">
+      <li><strong>垃圾过滤</strong><span>排除无意义或与客服无关的问题。</span></li>
+      <li><strong>时效</strong><span>核对政策、价格和商品信息是否仍有效。</span></li>
+      <li><strong>频次</strong><span>优先核实反复出现的缺口。</span></li>
+    </ol>
+    <section class="panel" aria-labelledby="queue-heading">
+      <header class="panel-heading"><h2 id="queue-heading">知识缺口</h2><span id="queue-count" class="pill">读取中</span></header>
+      <div id="review-filters" class="filters" role="group" aria-label="按审核状态筛选"></div>
+      <p id="review-status" class="notice" role="status" hidden></p>
+      <div id="review-items" class="result-list"></div>
+    </section>
+    <dialog id="review-dialog" aria-labelledby="decision-heading">
+      <form id="decision-form">
+        <h2 id="decision-heading"></h2>
+        <p id="decision-question"></p>
+        <div id="answer-field">
+          <label for="approved-answer">核准答案</label>
+          <textarea id="approved-answer" maxlength="8000"></textarea>
+          <p class="muted">提交后，核准答案会写入知识库并同步生成向量。</p>
+        </div>
+        <p id="reject-note" class="muted">以后遇到同义问题仍会累计次数。</p>
+        <p id="decision-status" class="notice" role="status" hidden></p>
+        <div class="actions"><button id="decision-cancel" type="button">取消</button><button id="decision-save" class="primary" type="submit"></button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

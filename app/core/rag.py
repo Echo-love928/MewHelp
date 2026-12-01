@@ -54,6 +54,10 @@ def retrieval_failure(hits: list[Hit]) -> str | None:
 async def assess_evidence(query: str, hits: list[Hit]) -> tuple[str | None, str | None]:
     if reason := retrieval_failure(hits):
         return "retrieval_low_conf", reason
+    return await check_sufficient(query, hits)
+
+
+async def check_sufficient(query: str, hits: list[Hit]) -> tuple[str | None, str | None]:
     check = await asyncio.wait_for(structured(
         EvidenceCheck, SELF_CHECK_SYSTEM, f"问题：{query}\n\n证据：\n{format_evidence(citations_for(hits))}",
         temperature=0,

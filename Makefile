@@ -5,6 +5,7 @@
 .PHONY: smoke-interrupt eval-coref eval-expand eval-ch06
 .PHONY: eval-ch07
 .PHONY: mcp-up mcp-down eval-ch08
+.PHONY: langfuse-up langfuse-down flywheel-schema flywheel flywheel-samples calibrate-confidence eval-flywheel cost-report
 
 dev:
 	bash scripts/dev.sh
@@ -108,3 +109,27 @@ mcp-down:
 
 eval-ch08:
 	uv run --locked python -X utf8 -m scripts.eval_ch08
+
+langfuse-up:
+	docker compose -f docker-compose.langfuse.yml up -d
+
+langfuse-down:
+	docker compose -f docker-compose.langfuse.yml down
+
+flywheel-schema:
+	uv run --locked python -X utf8 -m scripts.kb_sql flywheel
+
+flywheel:
+	uv run --locked python -X utf8 -m scripts.flywheel_pipeline --limit $(or $(LIMIT),100)
+
+flywheel-samples:
+	uv run --locked python -X utf8 -m scripts.validate_flywheel_samples
+
+calibrate-confidence:
+	uv run --locked python -X utf8 -m scripts.calibrate_confidence
+
+eval-flywheel:
+	uv run --locked python -X utf8 -m scripts.eval_flywheel --triggered-by $(or $(TRIGGER),手动)
+
+cost-report:
+	uv run --locked python -X utf8 -m scripts.cost_by_intent --days $(or $(DAYS),7)

@@ -27,7 +27,7 @@ uv run --locked python -X utf8 -m scripts.mcp_services up
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。已有开发库需要应用新增的 `sql/ch08-ddl.sql`。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 一并启动 MCP 服务和客服应用。
+MySQL 首次创建数据卷时会运行 `sql/` 下的建表与种子脚本。已有开发库应用 `sql/ch08-ddl.sql` 后，运行 `make flywheel-schema` 升级第 9 章表结构。默认端口不可用时，可在启动 Compose 前设置 `MYSQL_PORT` 并同步调整两个数据库连接串。也可以用 `make dev` 或 `bash scripts/dev.sh` 一并启动 MCP 服务和客服应用。
 
 审计表迁移、工具扩展和工单验收步骤见[第 8 章运行与验收](dev-notes/ch08.md)。
 
@@ -161,3 +161,29 @@ make eval-ch07
 在网页打开多个会话，切换并核对历史原文。手动长对话验收时，可先用默认配置，再临时设置 `CONTEXT_WINDOW_MAX_TOKENS=1800` 重启服务，观察长对话的分层和摘要。先提到一个订单号，继续交流 20 轮以上，再问「最开始那个订单后来怎么说」。在 `log/app.log` 查看 `model_ctx`、`history_ctx`、`层1 降级`、`summary trigger` 和 `summary done`。
 
 会话历史接口 `GET /api/conversations/{id}/messages?user_id=...` 使用聊天页面的用户标识校验会话归属。
+
+## 第 9 章 · 可观测性与数据飞轮
+
+`make langfuse-up` 启动独立的 Langfuse v3、Postgres、ClickHouse、Redis 和 MinIO。在 `http://localhost:3000` 建立组织与项目，把项目公钥、私钥和 `LANGFUSE_BASE_URL=http://localhost:3000` 写入 `.env`，然后重启客服应用。三项齐全时，对话按 `conversation_id` 归入 Langfuse 会话。`make langfuse-down` 停止独立服务并保留数据卷。Compose 自带本机开发凭据，部署时通过 Compose 环境变量设置独立凭据与加密密钥。
+
+聊天页的「没有帮助」、检索置信度不足及模型自评不足会进入同一问题池。运行 `make flywheel` 批量标准化和查重，再从 `/admin` 进入「审核队列」查看原话和召回片段。通过时填写核准答案，系统同步写回 MySQL 并建立 Milvus 向量。已有审核决定的同义问题会累计出现次数。
+
+在 `/observability` 查看和重跑报表，也可用以下命令。两份 JSON 与终端报告写在 `data/ch09/reports/`，评估趋势由 `eval_runs` 提供。校准脚本用第 4 章 A/B/C/D 桶比较可答通过率与应拒放行率。更新知识库或模型后，按最新的推荐值回填 `app/config.py` 并重启服务，或设置 `EVIDENCE_CONFIDENCE_THRESHOLD`。
+
+```bash
+make cost-report DAYS=7
+make calibrate-confidence
+make eval-flywheel
+make flywheel-samples
+```
+
+没有 GNU Make 时，可用 `docker compose -f docker-compose.langfuse.yml up -d`，并用 `uv run --locked python -X utf8 -m` 运行 `scripts.kb_sql flywheel`、`scripts.flywheel_pipeline`、`scripts.cost_by_intent --days 7`、`scripts.calibrate_confidence`、`scripts.eval_flywheel` 和 `scripts.validate_flywheel_samples`。
+
+如果已有第 4 章真实检索快照，可给 `scripts.eval_flywheel` 加 `--checkpoint data/ch04/reports/.retrieval_checkpoint.json`，用固定证据重新做生成和忠实度裁判。趋势会注明证据与模型来源，并标记快照中缺失的题目。
+
+定时运行示例。将目录换成实际项目路径，并让 cron 能找到 `uv`。
+
+```cron
+*/30 * * * * cd /srv/mewhelp && make flywheel
+0 3 * * * cd /srv/mewhelp && make eval-flywheel TRIGGER=定时
+```

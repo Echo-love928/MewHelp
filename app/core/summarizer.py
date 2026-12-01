@@ -3,9 +3,11 @@ import json
 import logging
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel, Field
 
 from app.config import settings
+from app.core.observability import background_callbacks
 from app.core.llm import get_chat_model
 from app.core.memory import window_budget
 from app.core.prompts import SUMMARY_PROMPT, SUMMARY_SYSTEM
@@ -69,7 +71,16 @@ def maybe_schedule_summary(conversation_id: int, layer2_tokens: int, summary_upt
     try:
         if conversation_id in _tasks or not _should_summarize(layer2_tokens):
             return
-        task = asyncio.create_task(run_summary(conversation_id, summary_upto))
+        callbacks = background_callbacks()
+        if callbacks:
+            async def summarize_turn(_):
+                await run_summary(conversation_id, summary_upto)
+
+            chain = RunnableLambda(summarize_turn, name="conversation_summary")
+            work = chain.ainvoke(None, config={"callbacks": callbacks})
+        else:
+            work = run_summary(conversation_id, summary_upto)
+        task = asyncio.create_task(work)
         _tasks[conversation_id] = task
         task.add_done_callback(lambda done: _summary_finished(conversation_id, done))
         logger.info("summary trigger conv=%s layer2_tokens=%s", conversation_id, layer2_tokens)

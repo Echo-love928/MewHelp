@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>观测与成本 · MewHelp</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <link rel="stylesheet" href="/static/flywheel.css">
+  <script src="/static/admin.js" defer></script>
+  <script src="/static/observability.js" defer></script>
+</head>
+<body data-admin-page="observability">
+  <header id="admin-nav"></header>
+  <main class="console flywheel-console">
+    <header class="page-heading"><div><h1>观测与成本</h1><p>查看各意图的 token 用量、评估趋势与证据置信度。</p></div></header>
+    <p id="overview-error" class="notice error" role="status" hidden></p>
+    <section class="panel report-panel" data-report="cost" aria-labelledby="cost-heading">
+      <header class="panel-heading">
+        <div class="cost-heading"><h2 id="cost-heading">意图成本账</h2><span class="pill cost-source">数据来源 Langfuse</span></div>
+        <button type="button" disabled>重跑意图成本账</button>
+      </header>
+      <div class="report-content" aria-live="polite">正在读取报表…</div>
+      <p class="report-job-status muted" role="status"></p>
+      <details class="job report-job" hidden><summary>作业日志</summary><pre tabindex="0"></pre></details>
+    </section>
+    <section class="panel report-panel" data-report="evaluation" aria-labelledby="eval-heading">
+      <header class="panel-heading"><h2 id="eval-heading">评估趋势</h2><button type="button" disabled>重跑飞轮评估</button></header>
+      <div class="report-content" aria-live="polite">正在读取评估轮次…</div>
+      <p class="report-job-status muted" role="status"></p>
+      <details class="job report-job" hidden><summary>作业日志</summary><pre tabindex="0"></pre></details>
+    </section>
+    <section class="panel report-panel" data-report="calibration" aria-labelledby="calibration-heading">
+      <header class="panel-heading"><h2 id="calibration-heading">置信度阈值校准</h2><button type="button" disabled>重跑阈值校准</button></header>
+      <div class="report-content" aria-live="polite">正在读取校准报告…</div>
+      <p class="report-job-status muted" role="status"></p>
+      <details class="job report-job" hidden><summary>作业日志</summary><pre tabindex="0"></pre></details>
+    </section>
+  </main>
+</body>
+</html>

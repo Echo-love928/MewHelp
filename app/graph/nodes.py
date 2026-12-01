@@ -8,16 +8,18 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.runnables.config import ensure_config, merge_configs
 from langgraph.types import Overwrite, interrupt
 
 from app.config import settings
 from app.core import coref, intent, memory, query_understanding, retrieval
+from app.core.confidence import compute_evidence_confidence, snapshot_from_hits
 from app.core.llm import get_chat_model
 from app.core.prompts import (
     AGENT_SYSTEM, CHITCHAT_REPLY, COMPLAINT_REPLY, FALLBACK_REPLY, OTHER_REPLY,
     REFUND_JUDGE_HINT, STEP_LIMIT_REPLY,
 )
-from app.core.rag import assess_evidence, citations_for, format_evidence
+from app.core.rag import check_sufficient as assess_evidence, citations_for, format_evidence
 from app.db import repository
 from app.graph.routing import confidence_gate, route_by_intent
 from app.graph.state import ConversationState
@@ -105,13 +107,22 @@ async def classify_intent(state: ConversationState) -> dict:
 async def retrieve_knowledge(state: ConversationState) -> dict:
     query = state.get("resolved_query") or _user_text(state)
     hits = await retrieval.search_knowledge(query)
-    source, reason = await assess_evidence(query, hits)
-    trace = {"forced_rag": True, "evidence_top": hits[0].get("rerank_score", 0.0) if hits else 0.0}
+    evidence = compute_evidence_confidence(hits)
+    signals = evidence.signals
+    summary = (f"score={evidence.score:.4f}, top1={signals['top1_score']:.4f}, "
+               f"valid={signals['valid_count']}, margin={signals['margin']:.4f}, "
+               f"key_clause={str(signals['key_clause_hit']).lower()}")
+    if not hits or evidence.score < settings.evidence_confidence_threshold:
+        source, reason = "retrieval_low_conf", "没有召回证据" if not hits else "低于证据置信度阈值"
+    else:
+        source, reason = await assess_evidence(query, hits)
+    update = {"evidence_confidence": evidence.score, "retrieved_snapshot": snapshot_from_hits(hits),
+              "trace": {"forced_rag": True, "evidence_confidence": evidence.score, "evidence_signals": signals}}
     if source:
-        return {"evidence_strong": False, "low_confidence_source": source,
-                "low_confidence_reason": reason, "trace": trace}
+        return {**update, "evidence_strong": False, "fallback_source": source,
+                "low_confidence_reason": f"{reason}（{summary}）"}
     citations = citations_for(hits)
-    return {"evidence_strong": True, "evidence": format_evidence(citations), "citations": citations, "trace": trace}
+    return {**update, "evidence_strong": True, "evidence": format_evidence(citations), "citations": citations}
 
 
 _ORDER_ID = re.compile(
@@ -169,6 +180,7 @@ async def retrieve_policy(state: ConversationState) -> dict:
     ranked = sorted(merged.values(), key=lambda hit: hit["rerank_score"], reverse=True)
     citations = citations_for(ranked[:settings.retrieval_top_k])
     return {"evidence": format_evidence(citations), "citations": citations,
+            "retrieved_snapshot": snapshot_from_hits(ranked),
             "trace": {"forced_rag": True, "retrieve_policy": {"queries": queries, "hits": len(ranked)}}}
 
 
@@ -192,12 +204,17 @@ def complaint_reply(state: ConversationState) -> dict:
 
 
 async def fallback_reply(state: ConversationState) -> dict:
-    if source := state.get("low_confidence_source"):
+    source = state.get("fallback_source") or state.get("low_confidence_source")
+    if source:
         await repository.insert_low_confidence(
             state["conversation_id"], _user_text(state), source, state.get("low_confidence_reason"),
+            state.get("retrieved_snapshot"),
         )
     text = STEP_LIMIT_REPLY if state.get("trace", {}).get("stop") == "step_limit" else FALLBACK_REPLY
-    return {**_reply(text), "trace": {"fallback": True}}
+    result = {**_reply(text), "trace": {"fallback": True}}
+    if source or state.get("trace", {}).get("faq_fallback"):
+        result["suggested_actions"] = [{"type": "transfer_human"}]
+    return result
 
 
 def _turn_context(state: ConversationState) -> str:
@@ -290,7 +307,8 @@ async def main_agent(state: ConversationState) -> dict:
     usage = _LatestUsage()
     messages = _agent_messages(state)
     _log_model_context(state, messages)
-    reply: AIMessage = await model.ainvoke(messages, config={"callbacks": [usage]})
+    config = merge_configs(ensure_config(), {"callbacks": [usage]})
+    reply: AIMessage = await model.ainvoke(messages, config=config)
     if usage.latest:
         reply = reply.model_copy(update={"usage_metadata": usage.latest})
     calls, invalid_ids = _normalize_calls(reply, previous)
@@ -348,6 +366,7 @@ async def agent_tools(state: ConversationState) -> dict:
     specs = await registry.get_all_specs()
     actions = list(state.get("suggested_actions", []))
     citations = list(state.get("citations", []))
+    snapshot = state.get("retrieved_snapshot")
     results = list(state.get("tool_results", []))
     recorded = set(trace.get("faq_low_sources", []))
     messages = []
@@ -374,9 +393,12 @@ async def agent_tools(state: ConversationState) -> dict:
             citations.extend(numbered)
             run.tool_message.content = format_evidence(numbered)
         source = run.low_confidence_source
+        if run.retrieved_snapshot is not None:
+            snapshot = run.retrieved_snapshot
         if source and source not in recorded:
             await repository.insert_low_confidence(
                 state["conversation_id"], _user_text(state), source, run.low_confidence_reason,
+                run.retrieved_snapshot,
             )
             recorded.add(source)
         tool_message = run.tool_message
@@ -388,6 +410,7 @@ async def agent_tools(state: ConversationState) -> dict:
                         "ok": run.ok, "content": run.tool_message.text})
 
     update = {"messages": messages, "citations": citations, "suggested_actions": actions,
+              "retrieved_snapshot": snapshot,
               "tool_results": results, "trace": {"faq_low_sources": sorted(recorded),
                                                 "ticket_reviewed": ticket_reviewed or reviewed_here}}
     if recorded and not citations and not actions and all(result["name"] == "query_faq" for result in results):

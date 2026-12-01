@@ -120,16 +120,46 @@ class QaExtractionStaging(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 FAITH_STATUSES = ("未解决", "已解决", "无需解决")
+REVIEW_STATUSES = ("待审", "通过", "驳回")
+EVAL_TRIGGERS = ("定时", "手动")
+_FLYWHEEL_ID = BIGINT(unsigned=True).with_variant(Integer, "sqlite")
+
+
+class ReviewQueue(Base):
+    __tablename__ = "review_queue"
+
+    id: Mapped[int] = mapped_column(_FLYWHEEL_ID, primary_key=True, autoincrement=True)
+    normalized_question: Mapped[str] = mapped_column(String(512))
+    ai_suggested_answer: Mapped[str | None] = mapped_column(Text)
+    occurrence_count: Mapped[int] = mapped_column(INTEGER(unsigned=True), server_default="1")
+    review_status: Mapped[str] = mapped_column(Enum(*REVIEW_STATUSES), server_default="待审")
+    approved_answer: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+
+    id: Mapped[int] = mapped_column(_FLYWHEEL_ID, primary_key=True, autoincrement=True)
+    triggered_by: Mapped[str] = mapped_column(Enum(*EVAL_TRIGGERS), server_default="定时")
+    dataset_size: Mapped[int] = mapped_column(INTEGER(unsigned=True))
+    metrics: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class LowConfidenceQuestion(Base):
     __tablename__ = "low_confidence_questions"
 
-    id: Mapped[int] = mapped_column(BIGINT(unsigned=True), primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(_FLYWHEEL_ID, primary_key=True, autoincrement=True)
     conversation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("conversations.id"))
     raw_question: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Enum("retrieval_low_conf", "self_check", "user_feedback"))
     reason: Mapped[str | None] = mapped_column(Text)
+    retrieved_chunks: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
+    matched_review_id: Mapped[int | None] = mapped_column(
+        _FLYWHEEL_ID, ForeignKey("review_queue.id", ondelete="SET NULL"),
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
