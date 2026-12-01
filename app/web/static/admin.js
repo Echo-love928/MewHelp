@@ -2,7 +2,7 @@
   const modules = [
     {id: "kb", label: "知识库", href: "/kb"},
     {id: "rag-eval", label: "RAG 评估", href: "/rag-eval"},
-    {id: "review", label: "审核队列", href: "/review"},
+    {id: "review", label: "飞轮待审", href: "/review"},
     {id: "observability", label: "观测与成本", href: "/observability"},
     {id: "topics", label: "问题池"},
     {id: "acceptance", label: "验收看板"},

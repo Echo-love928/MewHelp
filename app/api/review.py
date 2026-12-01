@@ -6,6 +6,7 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.jobs import verify_write_origin
+from app.core import jobs
 from app.db import repository
 from app.kb import review
 
@@ -28,9 +29,11 @@ def _item(row) -> dict:
 async def queue(status: ReviewStatus | Literal["全部"] = "待审"):
     try:
         rows, counts = await repository.list_review_queue(None if status == "全部" else status)
+        pending_merge = await repository.count_unmatched_low_conf()
     except SQLAlchemyError:
         raise HTTPException(503, "暂时无法读取审核队列") from None
-    return {"items": [_item(row) for row in rows], "counts": counts}
+    return {"items": [_item(row) for row in rows], "counts": counts, "pending_merge": pending_merge,
+            "job": jobs.status("flywheel")}
 
 
 @router.get("/{review_id}")

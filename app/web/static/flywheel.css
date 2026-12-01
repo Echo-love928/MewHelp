@@ -4,27 +4,46 @@
 .filters, .review-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .filters button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .filters button[aria-pressed="true"]:hover { background: var(--ink); }
+.review-guidance { padding: 12px; border: 2px dashed var(--ink); background: var(--sand); }
+.review-guidance h2 { margin-bottom: 6px; }
 .review-checks {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 2px solid var(--ink);
-  background: var(--sand);
 }
-.review-checks li { display: grid; gap: 3px; padding: 11px 14px; }
+.review-checks li { display: grid; gap: 3px; padding: 8px 12px; }
 .review-checks li + li { border-inline-start: 1px solid var(--line-soft); }
-.review-checks span { color: var(--muted); font-size: .875rem; }
-.review-item { padding: 14px; overflow-wrap: anywhere; }
-.review-item h3 { flex: 1 1 240px; font-size: 1.05rem; }
+.review-checks li > span { color: var(--muted); font-size: .875rem; }
+.review-queue-heading { flex-wrap: wrap; }
+.review-filters { margin-top: 14px; }
+.review-filters button[aria-pressed="true"] { background: var(--apricot); color: var(--ink); }
+.review-filters button[aria-pressed="true"]:hover { background: var(--apricot); }
+.review-item { padding: 12px 14px 5px; border: 2px solid var(--ink); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.review-item-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  grid-template-areas: "frequency question preview state actions";
+  align-items: center;
+  gap: 8px 12px;
+}
+.review-frequency { grid-area: frequency; min-width: 3ch; text-align: center; background: var(--coral); border-color: var(--ink); }
+.review-question { grid-area: question; font-size: 1rem; }
+.review-state { grid-area: state; justify-self: start; }
 .review-item .answer { margin-block: 8px; white-space: pre-wrap; }
 .suggested-answer {
+  grid-area: preview;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+.review-actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: 8px; }
+.console .review-approve { background: #67ce79; }
+.console .review-approve:hover:not(:disabled) { background: #8ddd9b; }
+.console .review-reject { background: #a62c4e; color: #fff; }
+.console .review-reject:hover:not(:disabled) { background: #86203d; }
 .review-detail { margin-top: 8px; border-top: 1px solid var(--line-soft); }
 .review-original .review-line { justify-content: space-between; }
 .review-original h3 { margin-top: 6px; font-size: .95rem; }
@@ -48,6 +67,9 @@
 .flywheel-console dialog p { overflow-wrap: anywhere; }
 .flywheel-console dialog textarea { margin-bottom: 6px; }
 .flywheel-console dialog .actions { justify-content: flex-end; }
+#decision-count { margin-top: 4px; }
+#decision-gates { display: grid; margin: 10px 0 0; padding: 4px 10px; border: 1px solid var(--line); background: var(--sand); }
+#decision-gates .check { margin: 0; }
 .report-content > :not(:last-child) { margin-bottom: 12px; }
 .report-job-status:not(:empty) { margin-top: 8px; }
 .report-job { margin-top: 10px; }
@@ -86,6 +108,10 @@
 .calibration-legend { font-size: .875rem; }
 @media (max-width: 760px) {
   .cost-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-item-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "frequency question state" "preview preview preview" "actions actions actions";
+  }
 }
 @media (max-width: 600px) {
   .review-checks { grid-template-columns: 1fr; }

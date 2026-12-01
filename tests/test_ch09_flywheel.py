@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import observability as reports_api
 from app.config import settings
-from app.core import flywheel, observability
+from app.core import flywheel, jobs, observability
 from app.core.confidence import compute_evidence_confidence, snapshot_from_hits
 from app.db import repository
 from app.graph import nodes, runtime
@@ -97,6 +97,9 @@ async def test_pipeline_merges_and_closed_reviews_stay_closed(client, db_session
     await repository.insert_low_confidence(None, "这个窝能机洗不", "retrieval_low_conf", "分低", chunks)
     await repository.insert_low_confidence(None, "猫窝可以放洗衣机嘛", "user_feedback", None)
     failed_id = await repository.insert_low_confidence(None, "坏输出", "self_check", None)
+    before = (await client.get("/api/review/queue")).json()
+    assert before["pending_merge"] == 3
+    assert before["items"] == [] and before["job"]["name"] == "flywheel"
 
     async def normalize(question, candidates):
         if question == "坏输出":
@@ -108,8 +111,9 @@ async def test_pipeline_merges_and_closed_reviews_stay_closed(client, db_session
     assert await flywheel.process_pending() == flywheel.BatchResult(processed=2, created=1, merged=1, skipped=1)
     assert [row.id for row in await repository.fetch_unmatched_low_conf(20)] == [failed_id]
     queue = (await client.get("/api/review/queue")).json()
+    assert queue["pending_merge"] == 1
     item = next(row for row in queue["items"] if row["normalized_question"] == "猫窝能否机洗")
-    assert item["occurrence_count"] == 2
+    assert item["occurrence_count"] == 2 and item["ai_suggested_answer"] == "查洗涤标签"
     detail = (await client.get(f"/api/review/{item['id']}")).json()
     assert detail["raw_questions"][1]["retrieved_chunks"] == chunks
     assert (await client.post(f"/api/review/{item['id']}/reject")).json()["review_status"] == "驳回"
@@ -118,6 +122,21 @@ async def test_pipeline_merges_and_closed_reviews_stay_closed(client, db_session
     updated, _ = await repository.get_review_detail(item["id"])
     assert (updated.review_status, updated.occurrence_count) == ("驳回", 3)
     assert (await client.post(f"/api/review/{item['id']}/approve", json={"approved_answer": "冷水洗"})).status_code == 409
+
+
+async def test_review_can_start_the_allowlisted_merge_job(client, monkeypatch, tmp_path):
+    invocations = []
+
+    def launch(argv, **options):
+        invocations.append(argv)
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(jobs, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(jobs, "_runs", {})
+    monkeypatch.setattr(jobs.subprocess, "Popen", launch)
+    response = await client.post("/api/jobs/flywheel")
+    assert response.status_code == 202 and response.json()["state"] == "running"
+    assert len(invocations) == 1 and invocations[0][1:] == ["-X", "utf8", "-m", "scripts.flywheel_pipeline"]
 
 
 @pytest.mark.mysql

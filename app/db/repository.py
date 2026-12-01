@@ -51,6 +51,13 @@ async def fetch_unmatched_low_conf(limit: int) -> list[LowConfidenceQuestion]:
         ).order_by(LowConfidenceQuestion.id).limit(limit)))
 
 
+async def count_unmatched_low_conf() -> int:
+    async with base.async_session() as session:
+        return await session.scalar(select(func.count()).select_from(LowConfidenceQuestion).where(
+            LowConfidenceQuestion.matched_review_id.is_(None),
+        ))
+
+
 async def list_review_candidates(limit: int) -> list[ReviewQueue]:
     async with base.async_session() as session:
         return list(await session.scalars(select(ReviewQueue).order_by(

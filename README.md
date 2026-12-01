@@ -166,7 +166,7 @@ make eval-ch07
 
 `make langfuse-up` 启动独立的 Langfuse v3、Postgres、ClickHouse、Redis 和 MinIO。在 `http://localhost:3000` 建立组织与项目，把项目公钥、私钥和 `LANGFUSE_BASE_URL=http://localhost:3000` 写入 `.env`，然后重启客服应用。三项齐全时，对话按 `conversation_id` 归入 Langfuse 会话。`make langfuse-down` 停止独立服务并保留数据卷。Compose 自带本机开发凭据，部署时通过 Compose 环境变量设置独立凭据与加密密钥。
 
-聊天页的「没有帮助」、检索置信度不足及模型自评不足会进入同一问题池。运行 `make flywheel` 批量标准化和查重，再从 `/admin` 进入「审核队列」查看原话和召回片段。通过时填写核准答案，系统同步写回 MySQL 并建立 Milvus 向量。已有审核决定的同义问题会累计出现次数。
+聊天页的「没有帮助」、检索置信度不足及模型自评不足会进入同一问题池。从 `/admin` 进入「飞轮待审」，可查看待归并计数、启动查重归并并查看原话和召回片段。命令行也可运行 `make flywheel`。审核通过前，先核对垃圾过滤、时效与频次，再确认或编辑预填的 AI 建议答案。通过后答案同步写入 MySQL 并建立 Milvus 向量。已有审核决定的同义问题会累计出现次数。
 
 在 `/observability` 查看和重跑报表，也可用以下命令。两份 JSON 与终端报告写在 `data/ch09/reports/`，评估趋势由 `eval_runs` 提供。校准脚本用第 4 章 A/B/C/D 桶比较可答通过率与应拒放行率。更新知识库或模型后，按最新的推荐值回填 `app/config.py` 并重启服务，或设置 `EVIDENCE_CONFIDENCE_THRESHOLD`。
 

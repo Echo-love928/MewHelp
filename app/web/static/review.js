@@ -9,11 +9,19 @@
   const decisionStatus = $("#decision-status");
   const save = $("#decision-save");
   const cancel = $("#decision-cancel");
+  const gates = $("#decision-gates");
+  const merge = $("#run-merge");
+  const mergeStatus = $("#merge-status");
+  const mergeLog = $("#merge-log");
+  const pendingCount = $("#pending-merge-count");
   const sources = {retrieval_low_conf: "检索置信度低", self_check: "模型自评不足", user_feedback: "用户反馈未解决"};
   const statuses = ["待审", "通过", "驳回", "全部"];
   let current = "待审";
   let requestId = 0;
   let decision;
+  let pendingMerge = 0;
+  let mergeStarting = false;
+  let mergeTimer;
 
   function notice(element, message, isError = false) {
     element.textContent = message;
@@ -28,12 +36,20 @@
     $("#decision-question").textContent = item.normalized_question;
     $("#answer-field").hidden = !approve;
     $("#reject-note").hidden = approve;
+    gates.disabled = !approve;
+    for (const gate of gates.querySelectorAll("input")) {
+      gate.checked = false;
+      gate.required = approve;
+    }
+    $("#decision-count").textContent = `已归并 ${item.occurrence_count} 次出现`;
     answer.value = approve ? item.ai_suggested_answer || "" : "";
     answer.required = approve;
+    $("#answer-hint").textContent = (item.ai_suggested_answer ? "已预填 AI 建议答案，核对后可编辑。" : "请填写核准答案。") +
+      "通过后将同步写入知识库。";
     save.textContent = approve ? "通过并写回" : "确认驳回";
     notice(decisionStatus, "");
     dialog.showModal();
-    (approve ? answer : cancel).focus();
+    (approve ? gates.querySelector("input") : cancel).focus();
   }
 
   function originalQuestion(question) {
@@ -59,12 +75,26 @@
 
   function reviewItem(item) {
     const card = node("article", null, "item review-item");
-    const line = node("header", null, "review-line");
-    line.append(node("h3", item.normalized_question), node("span", `出现 ${item.occurrence_count} 次`, "pill"),
-      node("span", item.review_status, `pill ${item.review_status === "待审" ? "warning" : "neutral"}`));
+    const line = node("header", null, "review-item-head");
+    const count = node("span", `×${item.occurrence_count}`, "pill review-frequency");
+    count.setAttribute("aria-label", `出现 ${item.occurrence_count} 次`);
+    const preview = item.approved_answer || item.ai_suggested_answer;
+    const previewLabel = item.approved_answer ? "核准答案" : "AI 建议答案";
+    line.append(count, node("h3", item.normalized_question, "review-question"),
+      node("p", preview ? `${previewLabel} · ${preview}` : "暂无 AI 建议答案", "suggested-answer"),
+      node("span", item.review_status, `pill review-state ${item.review_status === "待审" ? "warning" : "neutral"}`));
+    if (item.review_status === "待审") {
+      const actions = node("div", null, "review-actions");
+      for (const [action, label] of [["approve", "通过"], ["reject", "驳回"]]) {
+        const button = node("button", label, `review-${action}`);
+        button.type = "button";
+        button.setAttribute("aria-label", `${label} ${item.normalized_question}`);
+        button.addEventListener("click", () => startDecision(item, action));
+        actions.append(button);
+      }
+      line.append(actions);
+    }
     card.append(line);
-    if (item.ai_suggested_answer) card.append(node("p", item.ai_suggested_answer, "answer suggested-answer"));
-    if (item.approved_answer) card.append(node("p", `核准答案 · ${item.approved_answer}`, "answer"));
     const details = node("details", null, "review-detail");
     const original = node("div", null, "result-list");
     original.setAttribute("aria-live", "polite");
@@ -84,16 +114,6 @@
       }
     });
     card.append(details);
-    if (item.review_status === "待审") {
-      const actions = node("div", null, "actions");
-      for (const [action, label, style] of [["approve", "通过", "primary"], ["reject", "驳回", "danger"]]) {
-        const button = node("button", label, style);
-        button.type = "button";
-        button.addEventListener("click", () => startDecision(item, action));
-        actions.append(button);
-      }
-      card.append(actions);
-    }
     return card;
   }
 
@@ -105,8 +125,43 @@
     }
   }
 
+  function mergeRunning(job) {
+    return job.state === "running" || job.state === "stopping";
+  }
+
+  function showMergeJob(job) {
+    clearTimeout(mergeTimer);
+    const busy = mergeRunning(job);
+    merge.disabled = mergeStarting || busy || !job.available || pendingMerge === 0;
+    const log = mergeLog.querySelector("pre");
+    mergeLog.hidden = !job.log;
+    if (log.textContent !== job.log) log.textContent = job.log;
+    if (busy) {
+      mergeLog.open = true;
+      notice(mergeStatus, "正在标准化问题、查重归并并生成 AI 建议答案…");
+      mergeTimer = setTimeout(async () => {
+        try {
+          const latest = await api("/api/jobs/flywheel");
+          if (mergeRunning(latest)) showMergeJob(latest);
+          else await loadQueue();
+        } catch (error) {
+          notice(mergeStatus, `${error.message}，可刷新查看归并状态。`, true);
+        }
+      }, 1500);
+    } else if (job.state === "failed") {
+      notice(mergeStatus, "归并作业未全部完成，已完成的结果可审核，详情请查看归并日志。", true);
+    } else if (job.state === "succeeded") {
+      notice(mergeStatus, "查重归并已完成。");
+    } else if (job.state === "stopped") {
+      notice(mergeStatus, "查重归并已停止。");
+    } else {
+      notice(mergeStatus, job.available ? "" : "当前运行环境无法启动归并作业。");
+    }
+  }
+
   async function loadQueue(message = "") {
     const id = ++requestId;
+    $("#refresh-queue").disabled = true;
     items.setAttribute("aria-busy", "true");
     items.replaceChildren();
     $("#queue-count").textContent = "读取中";
@@ -115,18 +170,44 @@
       const data = await api(`/api/review/queue?status=${encodeURIComponent(current)}`);
       if (id !== requestId) return;
       updateFilters(data.counts);
+      pendingMerge = data.pending_merge;
+      pendingCount.hidden = false;
+      pendingCount.textContent = `${pendingMerge} 条待归并`;
+      pendingCount.classList.toggle("warning", pendingMerge > 0);
+      showMergeJob(data.job);
       items.replaceChildren(...data.items.map(reviewItem));
       $("#queue-count").textContent = `${data.items.length} 条`;
-      notice(status, message || (data.items.length ? "" : "该状态下暂无知识缺口。"));
+      const empty = current === "待审" && pendingMerge
+        ? "待审队列为空。运行查重归并后，新缺口会出现在这里。" : "该状态下暂无知识缺口。";
+      notice(status, message || (data.items.length ? "" : empty));
     } catch (error) {
       if (id === requestId) {
         $("#queue-count").textContent = "暂不可用";
+        pendingCount.hidden = true;
+        merge.disabled = true;
         notice(status, error.message, true);
       }
     } finally {
-      if (id === requestId) items.removeAttribute("aria-busy");
+      if (id === requestId) {
+        items.removeAttribute("aria-busy");
+        $("#refresh-queue").disabled = false;
+      }
     }
   }
+  $("#refresh-queue").addEventListener("click", () => void loadQueue());
+  merge.addEventListener("click", async () => {
+    mergeStarting = merge.disabled = true;
+    notice(mergeStatus, "正在启动查重归并…");
+    try {
+      const job = await api("/api/jobs/flywheel", "POST");
+      mergeStarting = false;
+      showMergeJob(job);
+    } catch (error) {
+      mergeStarting = false;
+      await loadQueue();
+      notice(mergeStatus, error.message, true);
+    }
+  });
 
   for (const label of statuses) {
     const button = node("button", label);
@@ -152,6 +233,7 @@
       return;
     }
     save.disabled = cancel.disabled = answer.disabled = true;
+    gates.disabled = true;
     notice(decisionStatus, approve ? "正在写入知识库并向量化…" : "正在提交审核结果…");
     try {
       await api(`/api/review/${item.id}/${action}`, "POST", approve ? {approved_answer: approvedAnswer} : undefined);
@@ -162,6 +244,7 @@
       notice(decisionStatus, error.message, true);
     } finally {
       save.disabled = cancel.disabled = answer.disabled = false;
+      gates.disabled = !approve;
     }
   });
   updateFilters();

@@ -38,8 +38,13 @@ async def overview():
         state, summary = "ready", "知识块与向量已对齐"
     try:
         counts = await repository.review_counts()
-        review = {"state": "attention" if counts["待审"] else "ready",
-                  "summary": "有知识缺口等待审核" if counts["待审"] else "没有待审的知识缺口", "metrics": counts}
+        pending_merge = await repository.count_unmatched_low_conf()
+        if pending_merge:
+            review_summary = "有新问题待查重归并"
+        else:
+            review_summary = "有知识缺口等待审核" if counts["待审"] else "没有待审的知识缺口"
+        review = {"state": "attention" if pending_merge or counts["待审"] else "ready",
+                  "summary": review_summary, "metrics": {"待归并": pending_merge, **counts}}
     except SQLAlchemyError:
         review = {"state": "unavailable", "summary": "审核队列暂时读不到"}
     calibration = read_flywheel_report(CALIBRATION_NAME)

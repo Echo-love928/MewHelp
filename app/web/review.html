@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>审核队列 · MewHelp</title>
+  <title>飞轮待审队列 · MewHelp</title>
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/admin.css">
   <link rel="stylesheet" href="/static/flywheel.css">
@@ -13,15 +13,27 @@
 <body data-admin-page="review">
   <header id="admin-nav"></header>
   <main class="console flywheel-console">
-    <header class="page-heading"><div><h1>审核队列</h1><p>核对低置信度问题，补齐客服知识库。</p></div></header>
-    <ol class="review-checks" aria-label="审核要点">
-      <li><strong>垃圾过滤</strong><span>排除无意义或与客服无关的问题。</span></li>
-      <li><strong>时效</strong><span>核对政策、价格和商品信息是否仍有效。</span></li>
-      <li><strong>频次</strong><span>优先核实反复出现的缺口。</span></li>
-    </ol>
+    <header class="page-heading"><div><h1>飞轮待审队列</h1><p>归并同义问题，审核通过后将答案写回知识库。</p></div></header>
+    <section class="review-guidance" aria-labelledby="review-guidance-heading">
+      <h2 id="review-guidance-heading">审核三道闸</h2>
+      <ol class="review-checks">
+        <li><strong>垃圾过滤</strong><span>检查是否为有效的客服问题，驳回无关和无意义的内容。</span></li>
+        <li><strong>时效</strong><span>核实政策、活动或商品信息，驳回已经失效的问题。</span></li>
+        <li><strong>频次</strong><span>参考归并次数，优先补齐反复出现且值得长期收录的缺口。</span></li>
+      </ol>
+    </section>
     <section class="panel" aria-labelledby="queue-heading">
-      <header class="panel-heading"><h2 id="queue-heading">知识缺口</h2><span id="queue-count" class="pill">读取中</span></header>
-      <div id="review-filters" class="filters" role="group" aria-label="按审核状态筛选"></div>
+      <header class="panel-heading review-queue-heading">
+        <div class="review-line"><h2 id="queue-heading">知识缺口</h2><span id="queue-count" class="pill">读取中</span></div>
+        <div class="review-line">
+          <span id="pending-merge-count" class="pill" hidden></span>
+          <button id="run-merge" class="primary" type="button" disabled>查重归并</button>
+          <button id="refresh-queue" type="button">刷新</button>
+        </div>
+      </header>
+      <p id="merge-status" class="notice" role="status" hidden></p>
+      <details id="merge-log" class="job" hidden><summary>归并日志</summary><pre tabindex="0"></pre></details>
+      <div id="review-filters" class="filters review-filters" role="group" aria-label="按审核状态筛选"></div>
       <p id="review-status" class="notice" role="status" hidden></p>
       <div id="review-items" class="result-list"></div>
     </section>
@@ -30,9 +42,16 @@
         <h2 id="decision-heading"></h2>
         <p id="decision-question"></p>
         <div id="answer-field">
+          <p id="decision-count" class="muted"></p>
+          <fieldset id="decision-gates">
+            <legend>审核三道闸</legend>
+            <label class="check"><input type="checkbox">已排除无效或无关内容</label>
+            <label class="check"><input type="checkbox">已核实信息仍有效</label>
+            <label class="check"><input type="checkbox">已核实出现频次与收录价值</label>
+          </fieldset>
           <label for="approved-answer">核准答案</label>
-          <textarea id="approved-answer" maxlength="8000"></textarea>
-          <p class="muted">提交后，核准答案会写入知识库并同步生成向量。</p>
+          <textarea id="approved-answer" maxlength="8000" aria-describedby="answer-hint"></textarea>
+          <p id="answer-hint" class="muted"></p>
         </div>
         <p id="reject-note" class="muted">以后遇到同义问题仍会累计次数。</p>
         <p id="decision-status" class="notice" role="status" hidden></p>
