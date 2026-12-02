@@ -15,3 +15,15 @@ data/ch04/reports/.*.lock
 data/ch04/reports/**/.retrieval_checkpoint.json
 data/.flywheel.lock
 data/ch09/reports/
+data/ch10/.*
+data/ch10/corpus_*.jsonl
+data/ch10/sample_review.md
+data/ch10/dataset/
+data/ch10/model/
+data/ch10/onnx/
+data/ch10/training-*/
+data/ch10/export-*/
+data/ch10/dataset-*/
+log/.classifier.lock
+log/classifier.pid
+log/classifier.log

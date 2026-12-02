@@ -1,0 +1,136 @@
+.chapter-console a:not(.button-link) { color: var(--focus); text-underline-offset: 3px; }
+.chapter-console .page-heading .button-link { flex: none; }
+.chapter-console .section-panel + .section-panel,
+.chapter-console .section-panel + #chapter-content { margin-top: 20px; }
+
+.chapter-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0 0 16px;
+}
+.chapter-metrics div { min-width: 110px; }
+.chapter-metrics dt { font-size: .84rem; font-weight: 650; }
+.chapter-metrics dd { margin-top: 2px; font-size: 1.15rem; font-weight: 800; overflow-wrap: anywhere; }
+.chapter-metrics:last-child { margin-bottom: 0; }
+.gate-grid, .matrix-grid, .lineage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.gate-grid { margin-top: 20px; align-items: stretch; }
+.gate-card { grid-column: auto; display: flex; flex-direction: column; align-items: flex-start; }
+.gate-card .panel-heading { align-self: stretch; min-height: 59px; margin-bottom: 12px; }
+.gate-card .pill { white-space: nowrap; }
+.gate-note { margin: 5px 0 10px; flex: 1; }
+.chapter-jobs { display: grid; gap: 8px; width: 100%; margin-top: 12px; }
+.chapter-job { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.chapter-job .muted { font-size: .83rem; }
+.chapter-job .job-log-control { background: var(--sand); box-shadow: none; }
+.chapter-job-dialog { width: min(760px, calc(100% - 30px)); padding: 20px; }
+.chapter-job-dialog pre {
+  padding: 12px;
+  overflow: auto;
+  max-height: 48vh;
+  background: var(--ink);
+  color: var(--paper);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chapter-job-dialog .actions { justify-content: flex-end; }
+.chapter-console .state-pass { background: #e0efc7; border-color: #78955c; color: #294423; }
+.chapter-console .state-fail { background: #ffdcd0; border-color: #bd6b55; color: var(--danger); }
+.chapter-console .state-extra { background: var(--warning-bg); border-color: #ba8d4b; color: var(--warning); }
+.chapter-console .state-missing { background: var(--canvas); border-color: var(--line); }
+
+.topic-chart { border-block-start: 1px solid var(--line-soft); }
+.topic-line {
+  display: grid;
+  grid-template-columns: minmax(76px, 100px) minmax(25px, 1fr) minmax(22px, auto) 58px;
+  gap: 0 14px;
+  align-items: start;
+  border-block-end: 1px solid var(--line-soft);
+  padding: 0 6px 0 2px;
+}
+.topic-line:hover { background: var(--canvas); }
+.topic-line > .chapter-bar, .topic-count { align-self: start; margin-top: 11px; }
+.topic-line .class-link, .topic-line summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 750;
+}
+.topic-line summary {
+  display: list-item;
+  padding-top: 10px;
+  color: var(--focus);
+  cursor: pointer;
+  list-style: revert;
+  white-space: nowrap;
+}
+.topic-line details { grid-column: 4; }
+.topic-line details[open] { grid-column: 1 / -1; }
+.topic-line details[open] ul { margin: 0 0 8px; padding-left: 24px; overflow-wrap: anywhere; }
+.topic-line details[open] a { display: inline-block; padding-bottom: 10px; }
+.topic-zero .class-link, .topic-zero .topic-count { color: var(--muted); }
+.topic-count { text-align: right; font-variant-numeric: tabular-nums; }
+.chapter-bar {
+  position: relative;
+  display: block;
+  border: 1px solid var(--line);
+  height: 14px;
+  min-width: 50px;
+  background: var(--canvas);
+}
+.topic-line > .chapter-bar { margin-top: 15px; }
+.chapter-fill { display: block; height: 100%; background: var(--apricot); }
+.chapter-bar.hit .chapter-fill { background: #a6bc7a; }
+.chapter-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.topic-tabs, .chapter-tags, .chapter-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.topic-tabs { margin-bottom: 16px; }
+.chapter-console .topic-tabs a, .chapter-console .chapter-tags a { padding: 6px 10px; text-decoration: none; }
+.topic-tabs a { min-height: 44px; }
+.chapter-console .topic-tabs a[aria-current] { background: var(--coral); color: var(--ink); box-shadow: var(--shadow); }
+.chapter-console .topic-tabs a:hover, .chapter-console .chapter-tags a:hover { background: var(--hover-paper); }
+.chapter-pagination { justify-content: center; padding-top: 18px; }
+.raw-question { margin: 5px 0; overflow-wrap: anywhere; }
+.item .chapter-metrics { gap: 10px 22px; margin-top: 10px; }
+.item .chapter-metrics dd { font-size: .95rem; }
+
+.table-wrap { max-width: 100%; overflow-x: auto; }
+.table-wrap + .table-wrap { margin-top: 14px; }
+.chapter-table { width: 100%; border-collapse: collapse; font-size: .91rem; font-variant-numeric: tabular-nums; }
+.chapter-table caption { font-weight: 800; text-align: left; padding-bottom: 6px; }
+.chapter-table thead { background: var(--sand); }
+.chapter-table th, .chapter-table td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; }
+.chapter-table code { overflow-wrap: anywhere; }
+.chapter-table .mark-warning { background: var(--danger-bg); color: var(--danger); }
+.matrix-grid .table-wrap { border: 1px solid var(--line-soft); padding: 10px; margin-top: 0; }
+.lineage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; list-style: none; }
+.lineage-grid > li { border: 1px solid var(--line-soft); padding: 10px; background: var(--canvas); }
+.lineage-grid .pill { margin: 6px 0; }
+.demo-form { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px; }
+.demo-form label { margin-top: 0; }
+#demo-result .chapter-tags { margin: 14px 0 7px; }
+.error-example h3 { margin: 8px 0; }
+.error-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.error-columns .chapter-tags { margin-top: 5px; }
+
+@media (max-width: 910px) {
+  .gate-grid, .matrix-grid, .lineage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .chapter-console .page-heading { align-items: flex-start; flex-wrap: wrap; }
+  .gate-grid, .matrix-grid { grid-template-columns: minmax(0, 1fr); }
+  .chapter-table td, .chapter-table th { padding-inline: 7px; }
+  .topic-line { grid-template-columns: minmax(68px, 78px) minmax(20px, 1fr) auto 48px; column-gap: 8px; }
+  .topic-line summary { font-size: .85rem; }
+  .chapter-bar { min-width: 20px; }
+  .chapter-metrics { column-gap: 16px; }
+  .chapter-metrics div { min-width: min(110px, 100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chapter-console button { transition: none; }
+}

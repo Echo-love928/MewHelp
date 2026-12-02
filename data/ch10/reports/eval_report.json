@@ -1,0 +1,383 @@
+{
+  "ran_at": "2026-12-02T08:23:08+00:00",
+  "test_size": 161,
+  "threshold": 0.35,
+  "red_lines": {
+    "严": 0.9,
+    "中": 0.8,
+    "宽": null
+  },
+  "classes": [
+    {
+      "name": "退换货",
+      "severity": "严",
+      "red_line": 0.9,
+      "p": 1.0,
+      "r": 0.9285714285714286,
+      "f1": 0.9629629629629629,
+      "support": 14,
+      "passed": true,
+      "tn": 147,
+      "fp": 0,
+      "fn": 1,
+      "tp": 13
+    },
+    {
+      "name": "物流",
+      "severity": "严",
+      "red_line": 0.9,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 12,
+      "passed": true,
+      "tn": 149,
+      "fp": 0,
+      "fn": 0,
+      "tp": 12
+    },
+    {
+      "name": "尺码",
+      "severity": "严",
+      "red_line": 0.9,
+      "p": 0.8333333333333334,
+      "r": 1.0,
+      "f1": 0.9090909090909091,
+      "support": 10,
+      "passed": true,
+      "tn": 149,
+      "fp": 2,
+      "fn": 0,
+      "tp": 10
+    },
+    {
+      "name": "发票",
+      "severity": "严",
+      "red_line": 0.9,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": true,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "质量问题",
+      "severity": "严",
+      "red_line": 0.9,
+      "p": 0.9,
+      "r": 1.0,
+      "f1": 0.9473684210526315,
+      "support": 9,
+      "passed": true,
+      "tn": 151,
+      "fp": 1,
+      "fn": 0,
+      "tp": 9
+    },
+    {
+      "name": "运费",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": true,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "优惠活动",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 0.9230769230769231,
+      "r": 1.0,
+      "f1": 0.96,
+      "support": 12,
+      "passed": true,
+      "tn": 148,
+      "fp": 1,
+      "fn": 0,
+      "tp": 12
+    },
+    {
+      "name": "价保",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 9,
+      "passed": true,
+      "tn": 152,
+      "fp": 0,
+      "fn": 0,
+      "tp": 9
+    },
+    {
+      "name": "支付",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 10,
+      "passed": true,
+      "tn": 151,
+      "fp": 0,
+      "fn": 0,
+      "tp": 10
+    },
+    {
+      "name": "订单修改",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": true,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "库存补货",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": true,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "商品信息",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 0.9,
+      "r": 0.9,
+      "f1": 0.9,
+      "support": 10,
+      "passed": true,
+      "tn": 150,
+      "fp": 1,
+      "fn": 1,
+      "tp": 9
+    },
+    {
+      "name": "保修维修",
+      "severity": "中",
+      "red_line": 0.8,
+      "p": 1.0,
+      "r": 0.9,
+      "f1": 0.9473684210526315,
+      "support": 10,
+      "passed": true,
+      "tn": 151,
+      "fp": 0,
+      "fn": 1,
+      "tp": 9
+    },
+    {
+      "name": "账号",
+      "severity": "宽",
+      "red_line": null,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": null,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "会员积分",
+      "severity": "宽",
+      "red_line": null,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 11,
+      "passed": null,
+      "tn": 150,
+      "fp": 0,
+      "fn": 0,
+      "tp": 11
+    },
+    {
+      "name": "评价",
+      "severity": "宽",
+      "red_line": null,
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "support": 9,
+      "passed": null,
+      "tn": 152,
+      "fp": 0,
+      "fn": 0,
+      "tp": 9
+    },
+    {
+      "name": "其他",
+      "severity": "宽",
+      "red_line": null,
+      "p": 1.0,
+      "r": 0.9,
+      "f1": 0.9473684210526315,
+      "support": 10,
+      "passed": null,
+      "tn": 151,
+      "fp": 0,
+      "fn": 1,
+      "tp": 9
+    }
+  ],
+  "errors": [
+    {
+      "text": "会原专享价是不是必须达到某个等级才能看到？",
+      "gold": [
+        "会员积分"
+      ],
+      "pred": [
+        "优惠活动",
+        "会员积分"
+      ],
+      "missed": [],
+      "extra": [
+        "优惠活动"
+      ],
+      "kind": "多打",
+      "matrix_entries": 1
+    },
+    {
+      "text": "自动饮水机的线被猫咬坏了，这种情况还能保修吗？",
+      "gold": [
+        "保修维修"
+      ],
+      "pred": [
+        "质量问题",
+        "保修维修"
+      ],
+      "missed": [],
+      "extra": [
+        "质量问题"
+      ],
+      "kind": "多打",
+      "matrix_entries": 1
+    },
+    {
+      "text": "猫抓板用旧了可以回收吗",
+      "gold": [
+        "其他"
+      ],
+      "pred": [
+        "商品信息"
+      ],
+      "missed": [
+        "其他"
+      ],
+      "extra": [
+        "商品信息"
+      ],
+      "kind": "错位",
+      "matrix_entries": 2
+    },
+    {
+      "text": "俺想问下这个猫粮颗粒大不大，俺家小猫牙口嫩能嚼动不？",
+      "gold": [
+        "商品信息"
+      ],
+      "pred": [
+        "尺码",
+        "商品信息"
+      ],
+      "missed": [],
+      "extra": [
+        "尺码"
+      ],
+      "kind": "多打",
+      "matrix_entries": 1
+    },
+    {
+      "text": "这款猫粮颗粒大不大，牙口不太好的成年猫嚼得动吗？",
+      "gold": [
+        "商品信息"
+      ],
+      "pred": [
+        "尺码"
+      ],
+      "missed": [
+        "商品信息"
+      ],
+      "extra": [
+        "尺码"
+      ],
+      "kind": "错位",
+      "matrix_entries": 2
+    },
+    {
+      "text": "猫爬架配件坏了能寄新的给我吗，补发的物流大概几天到？",
+      "gold": [
+        "保修维修",
+        "物流"
+      ],
+      "pred": [
+        "物流"
+      ],
+      "missed": [
+        "保修维修"
+      ],
+      "extra": [],
+      "kind": "漏打",
+      "matrix_entries": 1
+    },
+    {
+      "text": "如果我退货了，买猫窝时抵掉的积分会退回账户吗？",
+      "gold": [
+        "会员积分",
+        "退换货"
+      ],
+      "pred": [
+        "会员积分"
+      ],
+      "missed": [
+        "退换货"
+      ],
+      "extra": [],
+      "kind": "漏打",
+      "matrix_entries": 1
+    }
+  ],
+  "total_cells": 9,
+  "total_fp": 5,
+  "total_fn": 4,
+  "red_line_passed": true,
+  "micro": {
+    "p": 0.9725274725274725,
+    "r": 0.9779005524861878,
+    "f1": 0.9752066115702479
+  },
+  "macro": {
+    "p": 0.9739064856711915,
+    "r": 0.9781512605042018,
+    "f1": 0.9749505373653979
+  },
+  "model_id": "63f6a0751538430a99c6535835172b53",
+  "test_digest": "f8314edb2af8185b14ffe894d87084c434fbc93ac3cb00dfb0beef77f9d990af",
+  "dataset_source": "supplied"
+}

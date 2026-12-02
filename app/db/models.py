@@ -163,6 +163,17 @@ class LowConfidenceQuestion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class TopicClassification(Base):
+    __tablename__ = "topic_classifications"
+
+    id: Mapped[int] = mapped_column(_FLYWHEEL_ID, primary_key=True, autoincrement=True)
+    question_id: Mapped[int] = mapped_column(
+        _FLYWHEEL_ID, ForeignKey("low_confidence_questions.id"), unique=True,
+    )
+    labels: Mapped[list[str]] = mapped_column(JSON)
+    classified_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class FaithCase(Base):
     __tablename__ = "faith_cases"
 

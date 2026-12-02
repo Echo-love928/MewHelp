@@ -124,7 +124,7 @@ async def test_engine():
     from sqlalchemy.pool import NullPool
 
     from app.config import settings
-    from app.db.schema import apply_flywheel_schema, apply_sql_file
+    from app.db.schema import apply_flywheel_schema, apply_sql_file, apply_topic_schema
 
     url = make_url(settings.test_database_url)
     if url.database != "mewhelp_test":
@@ -151,6 +151,7 @@ async def test_engine():
                 await apply_sql_file(connection, sql_dir / "ch07-layers.sql")
             await apply_sql_file(connection, sql_dir / "ch08-ddl.sql")
             await apply_flywheel_schema(connection)
+            await apply_topic_schema(connection)
         yield engine
     finally:
         await engine.dispose()

@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
+from app.api.acceptance import router as acceptance_router
 from app.api.actions import router as actions_router
 from app.api.agent import router as agent_router
 from app.api.admin import router as admin_router
@@ -19,6 +20,7 @@ from app.api.kb import router as kb_router
 from app.api.observability import router as observability_router
 from app.api.rageval import router as rageval_router
 from app.api.review import router as review_router
+from app.api.topics import router as topics_router
 from app.graph.runtime import graph_lifespan
 from app.tools.registry import builtin_specs
 
@@ -63,6 +65,8 @@ app.include_router(rageval_router)
 app.include_router(feedback_router)
 app.include_router(review_router)
 app.include_router(observability_router)
+app.include_router(topics_router)
+app.include_router(acceptance_router)
 
 web = Path(__file__).resolve().parent / "web"
 app.mount("/static", RevalidatingStaticFiles(directory=web / "static"), name="static")
@@ -96,3 +100,33 @@ def review_page() -> FileResponse:
 @app.get("/observability", include_in_schema=False)
 def observability_page() -> FileResponse:
     return FileResponse(web / "observability.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/topics", include_in_schema=False)
+def topics_page() -> FileResponse:
+    return FileResponse(web / "topics.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/topics/questions", include_in_schema=False)
+def topic_questions_page() -> FileResponse:
+    return FileResponse(web / "topic-questions.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/acceptance", include_in_schema=False)
+def acceptance_page() -> FileResponse:
+    return FileResponse(web / "acceptance.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/acceptance/eval", include_in_schema=False)
+def acceptance_eval_page() -> FileResponse:
+    return FileResponse(web / "acceptance-eval.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/acceptance/data", include_in_schema=False)
+def acceptance_data_page() -> FileResponse:
+    return FileResponse(web / "acceptance-data.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/acceptance/errors", include_in_schema=False)
+def acceptance_errors_page() -> FileResponse:
+    return FileResponse(web / "acceptance-errors.html", headers={"Cache-Control": "no-cache"})

@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.acceptance import overview as classifier_acceptance
 from app.api.kb import inventory
 from app.api.observability import read_report as read_flywheel_report
 from app.api.rageval import read_report
@@ -57,6 +58,12 @@ async def overview():
         observation_state, observation_summary = "ready", "查看意图成本、评估趋势与阈值校准"
     else:
         observation_state, observation_summary = "empty", "可运行成本统计、飞轮评估和阈值校准"
+    acceptance = await classifier_acceptance()
+    classified = acceptance["classified"]
+    topics = {"state": "unavailable", "summary": "主题表暂不可用"}
+    if classified is not None:
+        topics = {"state": "ready" if classified else "empty", "summary": "按主题查看已归类的低置信度问题",
+                  "metrics": {"归类问题": classified}}
     return {"modules": {
         "kb": {"state": state, "summary": summary, "metrics": {
             "知识块": stock["total"], "待向量化": stock["pending"], "Milvus": stock["milvus"],
@@ -66,6 +73,8 @@ async def overview():
             "在用阈值": f"{active:.2f}", "推荐阈值": f"{recommended:.2f}" if recommended is not None else None,
         }},
         "rag-eval": evaluation,
-        "topics": {"state": "unavailable", "summary": "问题池尚未接入"},
-        "acceptance": {"state": "unavailable", "summary": "验收看板尚未接入"},
+        "topics": topics,
+        "acceptance": {"state": "ready" if acceptance["all_pass"] else "attention", "summary": "分类器验收与重跑",
+                       "metrics": {"已通过": f"{acceptance['passed']}/{acceptance['total']}",
+                                   "分类器": "在线" if acceptance["classifier"]["online"] else "离线"}},
     }}

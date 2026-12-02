@@ -3,12 +3,16 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
+from app.core.taxonomy import TOPIC_CLASSES
 from app.db import base
 from app.db.models import (
     FAITH_STATUSES, REVIEW_STATUSES, Conversation, ConversationSummary, EvalRun, FaithCase, Faq,
     KnowledgeChunk, LowConfidenceQuestion, Message, QaExtractionStaging, ReviewQueue, Ticket, ToolAuditLog,
+    TopicClassification,
 )
 
 
@@ -56,6 +60,102 @@ async def count_unmatched_low_conf() -> int:
         return await session.scalar(select(func.count()).select_from(LowConfidenceQuestion).where(
             LowConfidenceQuestion.matched_review_id.is_(None),
         ))
+
+
+def _pool_texts():
+    return (
+        select(LowConfidenceQuestion.id, LowConfidenceQuestion.raw_question, ReviewQueue.normalized_question)
+        .outerjoin(ReviewQueue, LowConfidenceQuestion.matched_review_id == ReviewQueue.id)
+        .order_by(LowConfidenceQuestion.id)
+    )
+
+
+async def list_pool_texts() -> list[dict]:
+    async with base.async_session() as session:
+        rows = (await session.execute(_pool_texts())).all()
+    return [{"question_id": qid, "text": normalized or raw} for qid, raw, normalized in rows]
+
+
+async def list_unclassified_questions(limit: int | None = None) -> list[dict]:
+    stmt = (
+        _pool_texts().outerjoin(TopicClassification, TopicClassification.question_id == LowConfidenceQuestion.id)
+        .where(TopicClassification.id.is_(None), func.trim(ReviewQueue.normalized_question) != "")
+        .limit(limit)
+    )
+    async with base.async_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return [{"question_id": qid, "text": normalized} for qid, _, normalized in rows if normalized.strip()]
+
+
+async def insert_topic_classifications(rows: list[dict]) -> int:
+    """Skip duplicate question IDs while surfacing unrelated database errors."""
+    if not rows:
+        return 0
+    async with base.async_session.begin() as session:
+        if session.get_bind().dialect.name == "sqlite":
+            inserted = 0
+            for offset in range(0, len(rows), 300):
+                stmt = (sqlite_insert(TopicClassification).values(rows[offset:offset + 300])
+                        .on_conflict_do_nothing(index_elements=["question_id"])
+                        .returning(TopicClassification.id))
+                inserted += len((await session.scalars(stmt)).all())
+            return inserted
+        inserted = 0
+        for row in rows:
+            try:
+                async with session.begin_nested():
+                    session.add(TopicClassification(**row))
+                    await session.flush()
+            except IntegrityError as exc:
+                if exc.orig.args[0] != 1062:
+                    raise
+            else:
+                inserted += 1
+        return inserted
+
+
+async def _classified_questions():
+    stmt = (
+        select(TopicClassification, LowConfidenceQuestion, ReviewQueue)
+        .join(LowConfidenceQuestion, TopicClassification.question_id == LowConfidenceQuestion.id)
+        .outerjoin(ReviewQueue, LowConfidenceQuestion.matched_review_id == ReviewQueue.id)
+        .order_by(TopicClassification.classified_at.desc(), TopicClassification.id.desc())
+    )
+    async with base.async_session() as session:
+        return (await session.execute(stmt)).all()
+
+
+async def topic_distribution(samples_per_class: int = 3) -> dict:
+    rows = await _classified_questions()
+    classes = {name: {"label": name, "count": 0, "samples": []} for name in TOPIC_CLASSES}
+    for item, question, review in rows:
+        text = review.normalized_question if review and review.normalized_question else question.raw_question
+        for label in dict.fromkeys(item.labels):
+            if label in classes:
+                entry = classes[label]
+                entry["count"] += 1
+                if len(entry["samples"]) < samples_per_class and text not in entry["samples"]:
+                    entry["samples"].append(text)
+    return {"total": len(rows), "latest": rows[0][0].classified_at.isoformat() if rows else None,
+            "classes": list(classes.values())}
+
+
+async def topic_questions(label: str, page: int, size: int) -> dict:
+    rows = [row for row in await _classified_questions() if label in row[0].labels]
+    offset = (page - 1) * size
+    items = []
+    for item, question, review in rows[offset:offset + size]:
+        normalized_text = review.normalized_question if review else None
+        items.append({
+            "question_id": question.id, "text": normalized_text or question.raw_question,
+            "normalized": bool(normalized_text), "raw_question": question.raw_question,
+            "labels": item.labels, "source": question.source,
+            "occurrence_count": review.occurrence_count if review else 1,
+            "review_status": review.review_status if review else None, "created_at": question.created_at,
+            "classified_at": item.classified_at,
+        })
+    return {"label": label, "total": len(rows), "page": page, "pages": max(1, (len(rows) + size - 1) // size),
+            "size": size, "items": items}
 
 
 async def list_review_candidates(limit: int) -> list[ReviewQueue]:

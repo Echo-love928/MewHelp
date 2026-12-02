@@ -1,0 +1,11 @@
+{
+  "ran_at": "2026-12-02T08:23:08+00:00",
+  "model_id": "63f6a0751538430a99c6535835172b53",
+  "checked": 162,
+  "mismatch": 0,
+  "passed": true,
+  "onnx_path": "data/ch10/onnx/model.onnx",
+  "onnx_bytes": 409330678,
+  "opset": 17,
+  "max_abs_error": 6.496906280517578e-06
+}

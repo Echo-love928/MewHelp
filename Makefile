@@ -6,9 +6,47 @@
 .PHONY: eval-ch07
 .PHONY: mcp-up mcp-down eval-ch08
 .PHONY: langfuse-up langfuse-down flywheel-schema flywheel flywheel-samples calibrate-confidence eval-flywheel cost-report
+.PHONY: ch10-schema ch10-golden ch10-corpus ch10-dataset ch10-dataset-rebuild ch10-train ch10-eval
+.PHONY: ch10-export ch10-threshold-scan classifier-up classifier-down classify-pool
 
 dev:
 	bash scripts/dev.sh
+
+ch10-schema:
+	uv run --locked python -X utf8 -m scripts.kb_sql topics
+
+ch10-golden:
+	uv run --locked python -X utf8 -m scripts.ch10.validate_golden
+
+ch10-corpus:
+	uv run --locked python -X utf8 -m scripts.ch10.build_corpus
+
+ch10-dataset:
+	uv run --locked python -X utf8 -m scripts.ch10.build_dataset
+
+ch10-dataset-rebuild:
+	uv run --locked python -X utf8 -m scripts.ch10.build_dataset --rebuild --reviewed
+
+ch10-train:
+	uv run --locked --group ml python -X utf8 -m scripts.ch10.train
+
+ch10-eval:
+	uv run --locked --group ml python -X utf8 -m scripts.ch10.evaluate
+
+ch10-export:
+	uv run --locked --group ml python -X utf8 -m scripts.ch10.export_onnx
+
+ch10-threshold-scan:
+	uv run --locked --group classifier python -X utf8 -m scripts.ch10.scan_threshold_replay
+
+classifier-up:
+	uv run --locked --group classifier python -X utf8 -m scripts.ch10.classifier_service up
+
+classifier-down:
+	uv run --locked python -X utf8 -m scripts.ch10.classifier_service down
+
+classify-pool:
+	uv run --locked python -X utf8 -m scripts.ch10.classify_pool $(if $(filter 1,$(FORCE)),--force,)
 
 test:
 	uv run --locked pytest -v

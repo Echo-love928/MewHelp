@@ -115,7 +115,9 @@ async def test_jobs_reject_unknown_name_cross_origin_and_duplicate_run(client, m
 
 def test_makefile_covers_job_whitelist():
     targets = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8").splitlines()
-    assert all(f"{name}:" in targets for name in jobs.JOBS)
+    for name, job in jobs.JOBS.items():
+        target = job.argv[1] if job.argv[0] == "make" else name
+        assert f"{target}:" in targets
 
 
 async def test_dense_search_threshold(client, monkeypatch):

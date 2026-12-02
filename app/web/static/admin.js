@@ -4,8 +4,11 @@
     {id: "rag-eval", label: "RAG 评估", href: "/rag-eval"},
     {id: "review", label: "飞轮待审", href: "/review"},
     {id: "observability", label: "观测与成本", href: "/observability"},
-    {id: "topics", label: "问题池"},
-    {id: "acceptance", label: "验收看板"},
+    {id: "topics", label: "主题分布", href: "/topics"},
+    {id: "acceptance", label: "分类器验收", href: "/acceptance", sections: [
+      ["/acceptance", "总览"], ["/acceptance/eval", "评测详情"],
+      ["/acceptance/data", "数据产物"], ["/acceptance/errors", "错例复核"],
+    ]},
   ];
   const states = {
     ready: ["正常", ""],
@@ -78,7 +81,7 @@
         .mew-admin-nav .brand { flex-basis: 100%; margin-inline-end: 0; }
         .mew-admin-nav .brand .avatar { width: 36px; }
         .mew-admin-nav .brand .cat-mark { width: 20px; }
-        .mew-admin-sections { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .mew-admin-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); }
         .mew-admin-sections a { justify-content: center; padding-inline: 4px; white-space: nowrap; }
       }
     `);
@@ -109,6 +112,12 @@
         ["ingest", "手工录入"], ["materials", "建库材料"], ["mining", "挖知识"],
         ["vector", "向量化"], ["search", "检索自测"], ["recent", "最近入库"],
       ]) add(sections, label, "#" + id);
+      nav.append(sections);
+    }
+    const subpages = modules.find(module => module.id === active)?.sections;
+    if (subpages) {
+      const sections = node("div", null, "mew-admin-sections");
+      for (const [href, label] of subpages) add(sections, label, href, "", location.pathname === href);
       nav.append(sections);
     }
     target.replaceChildren(styles, nav);
